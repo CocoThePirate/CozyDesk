@@ -55,7 +55,9 @@ static unsafe class Program
         Look();
 
         nint timer = CFRunLoopTimerCreate(0, CFAbsoluteTimeGetCurrent() + 0.1, 1.0 / FramesPerSecond, 0, 0, &Tick, 0);
-        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, Text("kCFRunLoopCommonModes"));
+        // This has to be the system's own constant; the same text in another string is taken for a different mode.
+        nint foundation = NativeLibrary.Load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, *(nint*)NativeLibrary.GetExport(foundation, "kCFRunLoopCommonModes"));
         objc_autoreleasePoolPop(pool);
         Send(_app, Sel("run"));
     }
