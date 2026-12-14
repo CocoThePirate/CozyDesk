@@ -1,0 +1,19 @@
+{
+  // A companion that sits on the taskbar, strolls and leaps onto windows.
+  "name": "Ghost",
+  "type": "companion",
+  "image": "sheet.png",
+  "frameWidth": 18,
+  "frameHeight": 20,
+  "faces": "left",
+  "speed": 45,
+  "animations": {
+    "idle":  { "frames": [0, 1], "fps": 2 },
+    "walk":  { "frames": [0, 1], "fps": 5 },
+    "sleep": { "frames": [2] },
+    "happy": { "frames": [3, 0], "fps": 4 },
+
+    // Any other name is a trick, played now and then.
+    "peekaboo": { "frames": [4, 4, 4, 3, 3, 0], "fps": 3 }
+  }
+}

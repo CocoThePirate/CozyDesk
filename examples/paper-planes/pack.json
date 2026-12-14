@@ -1,0 +1,14 @@
+{
+  // Particles fall instead of snow or leaves. Each frame is a different picture unless "idle" lists several.
+  "name": "Paper planes",
+  "type": "particle",
+  "image": "sheet.png",
+  "frameWidth": 14,
+  "frameHeight": 10,
+  "size": 34,
+  "fall": 42,
+  "drift": 95,
+  "sway": 30,
+  "spin": 0,
+  "settles": true
+}

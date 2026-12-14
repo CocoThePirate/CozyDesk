@@ -295,8 +295,7 @@ public sealed class AnimalTests
                     for (float clock = 0; clock < 60; clock += 1.5f)
                     {
                         acts.Update(clock, kind, Weather.Autumn, default, false);
-                        if (w == 20) CompanionArt.Compose(px, kind, Weather.Autumn, (int)clock, -1000, false, true);
-                        else DetailedArt.Compose(px, w, h, kind, Weather.Autumn, clock, -1000, false, true);
+                        PetPainter.Compose(px, scratch, w, h, w > 20, new(kind, Pose.Sit, Weather.Autumn, clock, -1000) { EyesShut = true });
                         acts.Draw(px, scratch, w, h, kind, Weather.Autumn);
                         Assert.True(px.Count(p => p != 0) > px.Length / 7);
                         foreach (uint p in px) Assert.True((p >> 16 & 255) <= p >> 24 && (p >> 8 & 255) <= p >> 24 && (p & 255) <= p >> 24);
@@ -340,9 +339,10 @@ public sealed class AnimalTests
         var c = CozyConfig.FromJson("""{"version":2,"visitors":{"size":99,"group":500,"minutes":-4},"friends":{"bee":true,"areaSize":7,"areaX":-1}}""");
         Assert.Equal((3, 12, 1), (c.Visitors.Size, c.Visitors.Group, c.Visitors.Minutes));
         Assert.Equal((true, 1.0, 0.0), (c.Friends.Bee, c.Friends.AreaSize, c.Friends.AreaX));
-        c.Companion.Kind = CompanionKind.Capybara;
+        c.Companion.Pets = [new() { Id = "Capybara", Position = 0.4 }];
         var back = CozyConfig.FromJson(c.ToJson());
-        Assert.Equal((c.Visitors, c.Friends, c.Companion), (back.Visitors, back.Friends, back.Companion));
+        Assert.Equal((c.Visitors, c.Friends), (back.Visitors, back.Friends));
+        Assert.Equal(c.ToJson(), back.ToJson());
         var fresh = CozyConfig.FromJson("""{"version":2}""");
         Assert.True(fresh.Visitors.Enabled && !fresh.Friends.Any && fresh.Companion.Antics);
         Assert.NotNull(CozyConfig.FromJson("""{"version":2,"visitors":null,"friends":null}""").Visitors);

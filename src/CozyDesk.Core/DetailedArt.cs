@@ -26,7 +26,7 @@ public static class DetailedArt
     static readonly Tones Yuzu = new(0xFFD98A1E, 0xFFF2A935, 0xFFFFC457, 0xFFFFE08C);
 
     /// <param name="time">Animation clock in <see cref="CompanionArt.TicksPerSecond"/> units; may be fractional.</param>
-    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false, bool eyesShut = false)
+    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false, bool eyesShut = false, bool up = false, bool asleep = false)
     {
         Span<byte> parts = stackalloc byte[width * height];
         parts.Clear();
@@ -41,7 +41,7 @@ public static class DetailedArt
 
         switch (kind)
         {
-            case CompanionKind.Cat when rain && !petted:
+            case CompanionKind.Cat when rain && !petted && !up:
                 CatAsleep(p, breath, time);
                 break;
             case CompanionKind.Cat:
@@ -51,11 +51,11 @@ public static class DetailedArt
                 if (swat) Drifter(p, weather, play);
                 break;
             case CompanionKind.Fox:
-                bool awake = !rain && (petted || (playful && time % 80 < 18));
+                bool awake = up || !rain && !asleep && (petted || (playful && time % 80 < 18));
                 Fox(p, breath, time, awake, blink);
                 break;
             case CompanionKind.RedPanda:
-                RedPanda(p, breath, time, petted);
+                RedPanda(p, breath, time, petted || up);
                 break;
             case CompanionKind.Frog:
                 Frog(p, breath, time, rain, blink || petted);
@@ -64,12 +64,13 @@ public static class DetailedArt
                 Capybara(p, breath, time, blink || petted || rain || time % 70 > 48);
                 break;
             case CompanionKind.Owl:
-                Owl(p, breath, time, night || petted, petted, blink);
+                Owl(p, breath, time, (night && !asleep) || petted || up, petted, blink);
                 break;
             default:
                 Mug(p, time, blink || petted, weather is Weather.Rain or Weather.Snow);
                 break;
         }
+        if (asleep && kind is (CompanionKind.Frog or CompanionKind.Capybara or CompanionKind.Mug)) Snore(p, 14, time);
         if (petted) Heart(p, 13.5f + MathF.Sin(since * 0.9f) * 0.5f, 5.5f - since * 0.35f);
     }
 

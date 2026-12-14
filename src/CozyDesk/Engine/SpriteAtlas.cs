@@ -5,6 +5,7 @@ using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DXGI;
 using Vortice.Mathematics;
+using CozyDesk.Core;
 using AlphaMode = Vortice.DCommon.AlphaMode;
 using Sprite = CozyDesk.Core.Sprite;
 
@@ -18,6 +19,8 @@ sealed class SpriteAtlas : IDisposable
 {
     /// <summary>Extra cells after the particle sprites.</summary>
     public const int Glow = 10, Bulb = 11, Pile = 12, CellCount = 13;
+    /// <summary>A particle pack's frames come last.</summary>
+    public const int FirstCustom = (int)Sprite.Custom;
 
     const string PetalPath = "M0,46 C-40,20 -36,-26 -9,-44 L0,-31 L9,-44 C36,-26 40,20 0,46 Z";
     const string PetalFoldPath = "M0,46 C-34,24 -30,-20 -4,-42 C6,-22 10,14 0,46 Z";
@@ -25,16 +28,17 @@ sealed class SpriteAtlas : IDisposable
     const string OakPath = "M0,-47 C15,-47 18,-34 10,-28 C27,-31 28,-13 14,-9 C33,-9 31,10 15,11 C28,16 22,30 3,29 L3,47 L-3,47 L-3,29 C-22,30 -28,16 -15,11 C-31,10 -33,-9 -14,-9 C-28,-13 -27,-31 -10,-28 C-18,-34 -15,-47 0,-47 Z";
     const string BulbPath = "M-9,-34 L9,-34 L9,-20 C26,-8 22,26 0,40 C-22,26 -26,-8 -9,-20 Z";
 
-    readonly RawRect[] _cells = new RawRect[CellCount];
+    readonly RawRect[] _cells = new RawRect[CellCount + PackLoader.MaxParticleFrames];
 
     public ID2D1Bitmap1 Bitmap { get; }
     public float Scale { get; }
+    public Pack? Pack { get; }
     public RawRect this[int cell] => _cells[cell];
 
     /// <param name="scale">Physical pixels per design pixel: DPI scale times the particle size setting.</param>
-    public SpriteAtlas(ID2D1Factory1 factory, ID2D1DeviceContext dc, float scale)
+    public SpriteAtlas(ID2D1Factory1 factory, ID2D1DeviceContext dc, float scale, Pack? pack)
     {
-        Scale = scale;
+        (Scale, Pack) = (scale, pack);
         // Width and height of each cell at 100%: the largest size each sprite is drawn at.
         ReadOnlySpan<(int W, int H)> sizes =
         [
@@ -42,9 +46,10 @@ sealed class SpriteAtlas : IDisposable
             (48, 48), (14, 14), (4, 32),
         ];
         int x = 2, height = 0;
-        for (int i = 0; i < CellCount; i++)
+        for (int i = 0; i < CellCount + (pack?.Frames.Length ?? 0); i++)
         {
-            int w = Math.Max(4, (int)MathF.Ceiling(sizes[i].W * scale)), h = Math.Max(4, (int)MathF.Ceiling(sizes[i].H * scale));
+            var (across, down) = i < CellCount ? sizes[i] : (pack!.Size * 1.15f, pack.Size * 1.15f * pack.Height / pack.Width);
+            int w = Math.Max(4, (int)MathF.Ceiling(across * scale)), h = Math.Max(4, (int)MathF.Ceiling(down * scale));
             _cells[i] = new(x, 2, x + w, 2 + h);
             x += w + 4; // gutters stop neighbours bleeding in when filtering
             height = Math.Max(height, h);
@@ -105,8 +110,20 @@ sealed class SpriteAtlas : IDisposable
         art.Snowbank();
 
         dc.Transform = Matrix3x2.Identity;
+        for (int i = 0; i < (pack?.Frames.Length ?? 0); i++) Picture(pack!.Frames[i], pack.Width, pack.Height, _cells[CellCount + i]);
         dc.EndDraw().CheckError();
         dc.Target = null;
+
+        // Enlarged without smoothing, so pixel art keeps its pixels.
+        unsafe void Picture(uint[] pixels, int width, int height, RawRect cell)
+        {
+            fixed (uint* p = pixels)
+            {
+                using var picture = dc.CreateBitmap(new SizeI(width, height), (nint)p, (uint)width * 4, new BitmapProperties1(format, 96, 96, BitmapOptions.None));
+                dc.DrawBitmap(picture, new RawRectF(cell.Left, cell.Top, cell.Right, cell.Bottom), 1, Vortice.Direct2D1.InterpolationMode.NearestNeighbor, null, null);
+                dc.Flush(out _, out _);
+            }
+        }
 
         void Cell(object id)
         {

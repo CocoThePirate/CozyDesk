@@ -7,7 +7,7 @@ public sealed class CompanionArtTests
     static uint[] Frame(CompanionKind kind, Weather weather, int tick, int pettedAt = -1000)
     {
         var px = new uint[CompanionArt.Width * CompanionArt.Height];
-        CompanionArt.Compose(px, kind, weather, tick, pettedAt);
+        PetPainter.Compose(px, new uint[px.Length], CompanionArt.Width, CompanionArt.Height, false, new(kind, Pose.Sit, weather, tick, pettedAt));
         return px;
     }
 

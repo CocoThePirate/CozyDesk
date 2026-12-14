@@ -19,13 +19,17 @@ static class Program
         if (Has("--uninstall")) EngineApp.RemoveAutostart();
         bool quit = Has("--quit") || Has("--uninstall");
 
+        int focus = Array.FindIndex(args, a => a.Equals("--focus", StringComparison.OrdinalIgnoreCase));
+        int minutes = focus >= 0 && args.Length > focus + 1 && int.TryParse(args[focus + 1], out int m) ? Math.Clamp(m, 0, 240) : 25;
+
         using var single = new Mutex(true, @"Local\CozyDesk.Engine" + Ipc.Instance, out bool first);
         if (!first)
         {
             nint engine = Native.FindWindowW(Ipc.EngineClass, null);
             uint engineId = Native.ProcessOf(engine);
             Native.AllowSetForegroundWindow(uint.MaxValue);
-            if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Has("--sweep") ? Ipc.Sweep : Has("--visit") ? Ipc.Visit : Ipc.OpenSettings, 0);
+            if (engine != 0 && focus >= 0 && !quit) Native.PostMessageW(engine, Ipc.Command, Ipc.Focus, minutes);
+            else if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Has("--sweep") ? Ipc.Sweep : Has("--visit") ? Ipc.Visit : Ipc.OpenSettings, 0);
             single.Dispose(); // so a new copy can start the moment the old one is gone
             if (quit) Native.WaitForProcess(engineId, 8000); // an upgrade is about to replace the file
             return 0;

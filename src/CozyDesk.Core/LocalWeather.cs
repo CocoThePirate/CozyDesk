@@ -93,6 +93,7 @@ public static class LocalWeather
         return own with
         {
             Weather = m.Weather,
+            Particles = "",
             Density = m.Density,
             FallSpeed = m.Weather == Weather.Fireflies ? 0.8 : 0.7 + m.Density / 100,
             Wind = Math.Round(Math.Clamp(sideways * 1.5, -100, 100)),

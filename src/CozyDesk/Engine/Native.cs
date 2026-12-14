@@ -232,7 +232,9 @@ static class Ipc
         ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(home.ToUpperInvariant())), 0, 6) : "";
     public static readonly string EngineClass = "CozyDesk.Engine" + Instance;
     public const uint Command = Native.WM_APP + 1;
-    public const nint OpenSettings = 1, Toggle = 2, Quit = 3, Sweep = 4, Visit = 5;
+    public const nint OpenSettings = 1, Toggle = 2, Quit = 3, Sweep = 4, Visit = 5, Reload = 6,
+        /// <summary>With the minutes as the second value, or 0 to stop.</summary>
+        Focus = 7;
     // WM_COPYDATA kinds.
     public const int Hello = 1, ApplyConfig = 2, Status = 3;
 }

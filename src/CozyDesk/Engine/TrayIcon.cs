@@ -116,11 +116,42 @@ sealed unsafe class TrayIcon : IDisposable
         }
     }
 
+    /// <summary>The menu on a companion, with the focus timer first.</summary>
+    public PetChoice ShowPetMenu(FocusTimer focus, double now, bool several)
+    {
+        nint menu = CreatePopupMenu();
+        if (focus.State != FocusState.Off)
+        {
+            AppendMenuW(menu, 1 /* GRAYED */, 0, focus.Describe(now));
+            AppendMenuW(menu, 0, (nint)PetChoice.Stop, focus.State == FocusState.Working ? "Stop focusing" : "End the break");
+            AppendMenuW(menu, 0x800, 0, null);
+        }
+        AppendMenuW(menu, 0, (nint)PetChoice.Focus25, "Focus for 25 minutes");
+        AppendMenuW(menu, 0, (nint)PetChoice.Focus50, "Focus for 50 minutes");
+        AppendMenuW(menu, 0x800, 0, null);
+        if (several && focus.State != FocusState.Working)
+        {
+            AppendMenuW(menu, 0, (nint)PetChoice.Nap, "Nap together");
+            AppendMenuW(menu, 0, (nint)PetChoice.Play, "Play tag");
+            AppendMenuW(menu, 0x800, 0, null);
+        }
+        AppendMenuW(menu, 0, (nint)PetChoice.Hide, "Hide this one");
+        AppendMenuW(menu, 0, (nint)PetChoice.Open, "Open CozyDesk…");
+        POINT p;
+        GetCursorPos(&p);
+        SetForegroundWindow(_hwnd);
+        int id = TrackPopupMenuEx(menu, 0x100 | 0x80 | 2 | 0x20 /* BOTTOMALIGN: it sits on the taskbar */, p.X, p.Y, _hwnd, 0);
+        DestroyMenu(menu);
+        return (PetChoice)id;
+    }
+
     public void Dispose()
     {
         NOTIFYICONDATA d = Data();
         Shell_NotifyIconW(2 /* NIM_DELETE */, &d);
     }
 }
+
+enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open }
 
 enum MenuResult { None, Changed, Sweep, Open, Quit }

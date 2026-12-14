@@ -13,17 +13,28 @@ sealed unsafe partial class Soundscape : IDisposable
 
     volatile Sound _sound = new();
     volatile bool _audible, _hoot;
+    volatile int _chime; // 1 rising, 2 falling
     Thread? _thread;
 
     public void Set(Sound sound, bool allowed)
     {
         _sound = sound;
         _audible = allowed && sound.Audible;
-        if (_audible && _thread is not { IsAlive: true })
-        {
-            _thread = new Thread(Play) { IsBackground = true, Name = "Soundscape", Priority = ThreadPriority.AboveNormal };
-            _thread.Start();
-        }
+        if (_audible || _chime != 0) Start();
+    }
+
+    void Start()
+    {
+        if (_thread is { IsAlive: true }) return;
+        _thread = new Thread(Play) { IsBackground = true, Name = "Soundscape", Priority = ThreadPriority.AboveNormal };
+        _thread.Start();
+    }
+
+    /// <summary>The focus timer's bells, heard even while ambient sound is off.</summary>
+    public void Chime(bool rising)
+    {
+        _chime = rising ? 1 : 2;
+        Start();
     }
 
     /// <summary>One owl call, if sound is on at all.</summary>
@@ -54,7 +65,8 @@ sealed unsafe partial class Soundscape : IDisposable
             {
                 if ((headers[i].Flags & WHDR_DONE) == 0) continue;
                 bool audible = _audible;
-                silentBuffers = audible ? 0 : silentBuffers + 1;
+                if (_chime is > 0 and var bells) { _chime = 0; synth.Chime(bells == 1); }
+                silentBuffers = audible || synth.Chiming ? 0 : silentBuffers + 1;
                 if (_hoot) { _hoot = false; synth.Hoot(); }
                 synth.Fill(new Span<short>(headers[i].Data, BufferBytes / 2), _sound, audible);
                 headers[i].Flags &= ~WHDR_DONE;

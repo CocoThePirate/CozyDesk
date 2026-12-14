@@ -21,7 +21,7 @@ public sealed class IdleActs(uint seed = 0x6C078965)
     static float Length(IdleAct act) => act switch { IdleAct.Yawn => 17, IdleAct.Stretch => 16, IdleAct.Chase => 54, _ => 26 };
 
     public static bool CanChase(CompanionKind kind, Weather weather) =>
-        weather is (Weather.Snow or Weather.Sakura or Weather.Autumn) && kind is (CompanionKind.Cat or CompanionKind.Fox or CompanionKind.Frog);
+        weather is (Weather.Snow or Weather.Sakura or Weather.Autumn) && kind is (CompanionKind.Cat or CompanionKind.Fox or CompanionKind.Frog or CompanionKind.Squirrel or CompanionKind.RedPanda);
 
     public void Update(float clock, CompanionKind kind, Weather weather, DateTime local, bool busy)
     {
@@ -129,6 +129,8 @@ public sealed class IdleActs(uint seed = 0x6C078965)
             CompanionKind.Owl => (9, 13),
             CompanionKind.Frog => (9, 15.6f),
             CompanionKind.Capybara => (4.4f, 14.2f),
+            CompanionKind.Gecko => (4.2f, 18),
+            CompanionKind.Squirrel => (4.6f, 15.6f),
             _ => (7.9f, 16.2f),
         };
         Span<byte> parts = stackalloc byte[width * height];

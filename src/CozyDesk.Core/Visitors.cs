@@ -3,7 +3,10 @@ namespace CozyDesk.Core;
 public struct Visitor
 {
     public Animal Kind;
+    /// <summary>Set when this one comes from a pack; the kind is then meaningless.</summary>
+    public Pack? Pack;
     public byte Tint;
+    public readonly bool Flies => Pack?.Flies ?? VisitorArt.Flies(Kind);
     /// <summary>Middle of the body for flyers, feet for walkers.</summary>
     public float X, Y;
     public bool FacesLeft;
@@ -39,6 +42,9 @@ public readonly ref struct Habitat
 public sealed class Visitors(uint seed = 0x2545F491)
 {
     public const int MaxGroup = 12, MaxFriends = 3;
+
+    /// <summary>Visitor packs, which join in whenever their season comes round.</summary>
+    public IReadOnlyList<Pack> Packs { get; set; } = [];
 
     readonly Visitor[] _all = new Visitor[MaxGroup + MaxFriends];
     uint _rng = seed == 0 ? 1 : seed;
@@ -97,14 +103,15 @@ public sealed class Visitors(uint seed = 0x2545F491)
         {
             ref var v = ref _all[i];
             v.Clock += dt;
-            bool stays = v.Friend ? Drift(ref v, dt, h, friends, friendSize) : VisitorArt.Flies(v.Kind) ? Fly(ref v, dt, h, group) : Walk(ref v, dt, h, group);
+            bool stays = v.Friend ? Drift(ref v, dt, h, friends, friendSize) : v.Flies ? Fly(ref v, dt, h, group) : Walk(ref v, dt, h, group);
             if (stays) i++;
             else _all[i] = _all[--Count];
         }
     }
 
     /// <summary>The space an animal takes up, in screen pixels. Its pixels are as large as the companions'.</summary>
-    public static (float W, float H) SizeOf(float scale, double size) => (VisitorSprites.Width * 3 * scale * (float)size, VisitorSprites.Height * 3 * scale * (float)size);
+    public static (float W, float H) SizeOf(float scale, double size, Pack? pack = null) =>
+        ((pack?.Width ?? VisitorSprites.Width) * 3 * scale * (float)size, (pack?.Height ?? VisitorSprites.Height) * 3 * scale * (float)size);
 
     // ---------------------------------------------------------------- groups
 
@@ -124,13 +131,20 @@ public sealed class Visitors(uint seed = 0x2545F491)
         var (fliers, walkers) = Season(h.Weather, h.Fair, h.Night);
         bool fly = Next() < 0.5f;
         var kinds = fly ? fliers : walkers;
-        var kind = kinds[(int)(Next() * kinds.Length)];
+        var season = h.Fair ? h.Night ? Weather.Fireflies : Weather.Sakura : h.Weather;
+        int guests = 0;
+        foreach (var k in Packs) if (Fits(k)) guests++;
+        int choice = (int)(Next() * (kinds.Length + guests));
+        Pack? pack = null;
+        if (choice >= kinds.Length) foreach (var k in Packs) if (Fits(k) && choice-- == kinds.Length) { pack = k; break; }
+        var kind = pack is null ? kinds[choice] : default;
+        bool Fits(Pack k) => k.Flies == fly && (k.Seasons.Length == 0 || k.Seasons.Contains(season));
         // Anything from one up to the chosen size, leaning towards the larger end. Snails are not herd animals.
         int most = kind == Animal.Snail ? Math.Min(2, options.Group) : fly ? options.Group : Math.Min(options.Group, 7);
         int size = Math.Clamp((int)MathF.Ceiling(MathF.Sqrt(Next()) * most), 1, MaxGroup);
         bool left = Next() < 0.5f;
-        var (w, height) = SizeOf(h.Scale, options.Size);
-        float speed = Pace(kind) * h.Scale * Range(0.9f, 1.15f), level = h.Ground * Range(0.12f, 0.45f);
+        var (w, height) = SizeOf(h.Scale, options.Size, pack);
+        float speed = (pack?.Speed ?? Pace(kind)) * h.Scale * Range(0.9f, 1.15f), level = h.Ground * Range(0.12f, 0.45f);
         byte tint = (byte)(Next() * VisitorArt.Tints);
         bool mixed = kind is Animal.Butterfly or Animal.Bunny or Animal.Snail or Animal.Dragonfly;
 
@@ -139,6 +153,7 @@ public sealed class Visitors(uint seed = 0x2545F491)
             ref var v = ref _all[Count++];
             v = default;
             v.Kind = kind;
+            v.Pack = pack;
             v.Tint = mixed ? (byte)(Next() * VisitorArt.Tints) : kind == Animal.Songbird && h.Weather == Weather.Snow ? (byte)0 : tint;
             v.FacesLeft = left;
             v.VX = left ? -speed : speed;
@@ -146,7 +161,7 @@ public sealed class Visitors(uint seed = 0x2545F491)
             v.Clock = Next() * 2;
             float behind, aside = 0;
             if (!fly) behind = i * w * 0.78f;
-            else if (kind == Animal.Goose)
+            else if (pack is null && kind == Animal.Goose)
             {
                 behind = (i + 1) / 2 * w * 0.95f; // a V, with a leader
                 aside = (i % 2 == 0 ? 1 : -1) * ((i + 1) / 2) * height * 0.62f;
@@ -173,8 +188,15 @@ public sealed class Visitors(uint seed = 0x2545F491)
 
     bool Fly(ref Visitor v, float dt, in Habitat h, SeasonalVisitors options)
     {
-        var (w, height) = SizeOf(h.Scale, options.Size);
+        var (w, height) = SizeOf(h.Scale, options.Size, v.Pack);
         float t = v.Clock;
+        if (v.Pack is { } pack)
+        {
+            v.X += v.VX * dt;
+            v.Y = v.BaseY + MathF.Sin(t * 1.6f + v.Phase) * 0.22f * height;
+            v.Frame = pack.Animation("walk").At(t);
+            return !Gone(v, h, w);
+        }
         v.X += v.VX * dt * (v.Kind == Animal.Dragonfly ? 0.4f + 1.2f * MathF.Max(0, MathF.Sin(t * 1.7f + v.Phase)) : 1);
         v.Y = v.BaseY + v.Kind switch
         {
@@ -197,10 +219,10 @@ public sealed class Visitors(uint seed = 0x2545F491)
 
     bool Walk(ref Visitor v, float dt, in Habitat h, SeasonalVisitors options)
     {
-        var (w, _) = SizeOf(h.Scale, options.Size);
-        bool hops = v.Kind is Animal.Bunny or Animal.Squirrel or Animal.Froglet;
+        var (w, _) = SizeOf(h.Scale, options.Size, v.Pack);
+        bool hops = v.Pack is null && v.Kind is Animal.Bunny or Animal.Squirrel or Animal.Froglet;
         // Say hello to the companion on the way past. The snail has no time for that.
-        if (!v.Greeted && !float.IsNaN(h.CompanionX) && v.Kind != Animal.Snail
+        if (!v.Greeted && !float.IsNaN(h.CompanionX) && (v.Pack is not null || v.Kind != Animal.Snail)
             && (v.VX > 0 ? v.X > h.CompanionX - w * 1.1f && v.X < h.CompanionX : v.X < h.CompanionX + w * 1.1f && v.X > h.CompanionX))
         {
             v.Greeted = true;
@@ -210,7 +232,7 @@ public sealed class Visitors(uint seed = 0x2545F491)
         if (v.Wait > 0)
         {
             v.Wait -= dt;
-            v.Frame = 0;
+            v.Frame = v.Pack?.Animation("idle").At(v.Wait + 60) ?? 0;
             v.Clock -= dt; // carry on from the same step
         }
         else
@@ -219,6 +241,7 @@ public sealed class Visitors(uint seed = 0x2545F491)
             // Hoppers cover ground only while in the air; frogs also sit and think.
             bool resting = hops && step > (v.Kind == Animal.Froglet ? 0.5f : 0.72f);
             v.Frame = v.Kind == Animal.Snail ? (int)(v.Clock * 2) & 3 : hops ? resting ? 0 : 1 + (int)(step / 0.72f * 3) % 3 : (int)(step * 4) & 3;
+            if (v.Pack is { } pack) v.Frame = pack.Animation("walk").At(v.Clock);
             if (!resting) v.X += v.VX * dt * (hops ? 1.35f : 1);
         }
         float depth = 0;

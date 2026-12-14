@@ -74,14 +74,21 @@ public readonly ref struct PixelPainter(Span<uint> pixels, Span<byte> parts, int
         const int Steps = 20;
         float thinnest = 0.5f / _scale, r = Math.Max(Math.Max(r0, r1), thinnest);
         var b = Cells(Math.Min(x0, Math.Min(x1, x2)) - r, Math.Min(y0, Math.Min(y1, y2)) - r, Math.Max(x0, Math.Max(x1, x2)) + r, Math.Max(y0, Math.Max(y1, y2)) + r);
+        // The same for every pixel, so worked out once.
+        Span<(float X, float Y, float Inverse)> dots = stackalloc (float, float, float)[Steps + 1];
+        for (int i = 0; i <= Steps; i++)
+        {
+            float t = i / (float)Steps, m = 1 - t;
+            dots[i] = (m * m * x0 + 2 * m * t * x1 + t * t * x2, m * m * y0 + 2 * m * t * y1 + t * t * y2, 1 / Math.Max(r0 + (r1 - r0) * t, thinnest));
+        }
         for (int y = b.Y0; y <= b.Y1; y++)
             for (int x = b.X0; x <= b.X1; x++)
             {
+                if (on != 0 && _part[y * _width + x] != on) continue;
                 float px = (x + 0.5f) / _scale, py = (y + 0.5f) / _scale, best = 1, nx = 0, ny = 0;
-                for (int i = 0; i <= Steps; i++)
+                foreach (ref readonly var dot in dots)
                 {
-                    float t = i / (float)Steps, m = 1 - t, radius = Math.Max(r0 + (r1 - r0) * t, thinnest);
-                    float dx = (px - (m * m * x0 + 2 * m * t * x1 + t * t * x2)) / radius, dy = (py - (m * m * y0 + 2 * m * t * y1 + t * t * y2)) / radius;
+                    float dx = (px - dot.X) * dot.Inverse, dy = (py - dot.Y) * dot.Inverse;
                     float d = dx * dx + dy * dy;
                     if (d < best) (best, nx, ny) = (d, dx, dy);
                 }

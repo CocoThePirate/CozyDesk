@@ -127,7 +127,7 @@ public sealed class SweepTests
                 foreach (var weather in Enum.GetValues<Weather>())
                     for (float t = 0; t < 100; t += 9.5f)
                     {
-                        DetailedArt.Compose(px, w, h, kind, weather, t, t % 19);
+                        PetPainter.Compose(px, new uint[px.Length], w, h, true, new(kind, Pose.Sit, weather, t, t % 19));
                         Assert.True(px.Count(p => p != 0) > px.Length / 5);
                         foreach (uint p in px)
                             Assert.True((p >> 16 & 255) <= p >> 24 && (p >> 8 & 255) <= p >> 24 && (p & 255) <= p >> 24);

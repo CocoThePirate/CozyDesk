@@ -147,14 +147,32 @@ sealed class Graphics : IDisposable
     {
         foreach (var strip in _animals.Values) strip.Dispose();
         _animals.Clear();
+        foreach (var strip in _packs.Values) strip.Dispose();
+        _packs.Clear();
     }
 
-    public void EnsureAtlas(float scale)
+    readonly Dictionary<Pack, ID2D1Bitmap1> _packs = [];
+
+    /// <summary>Every frame of a visitor pack, side by side.</summary>
+    public unsafe ID2D1Bitmap1 Strip(Pack pack)
+    {
+        if (_packs.TryGetValue(pack, out var strip)) return strip;
+        int count = pack.Frames.Length, across = pack.Width * count;
+        var sheet = new uint[across * pack.Height];
+        for (int f = 0; f < count; f++)
+            for (int y = 0; y < pack.Height; y++) pack.Frames[f].AsSpan(y * pack.Width, pack.Width).CopyTo(sheet.AsSpan(y * across + f * pack.Width));
+        fixed (uint* p = sheet)
+            strip = Context.CreateBitmap(new SizeI(across, pack.Height), (nint)p, (uint)across * 4,
+                new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
+        return _packs[pack] = strip;
+    }
+
+    public void EnsureAtlas(float scale, Pack? pack)
     {
         scale = MathF.Round(Math.Clamp(scale, 0.5f, 6) * 4) / 4;
-        if (Atlas?.Scale == scale) return;
+        if (Atlas?.Scale == scale && Atlas.Pack == pack) return;
         Atlas?.Dispose();
-        Atlas = new(_factory, Context, scale);
+        Atlas = new(_factory, Context, scale, pack);
     }
 
     public ID2D1PathGeometry1 NewGeometry() => _factory.CreatePathGeometry();
@@ -340,6 +358,14 @@ sealed unsafe class Overlay : IDisposable
             {
                 // As for the companion: detailed art keeps the size of each pixel and adds more of them.
                 float size = (float)(v.IsFriend ? friendSize : visitorSize);
+                if (v.Pack is { } pack)
+                {
+                    float dot = Math.Max(1, MathF.Round(3 * Scale * size)), wide = pack.Width * dot / 2, high = pack.Height * dot, up = pack.Flies ? -high / 2 : -high;
+                    dc.Transform = Matrix3x2.CreateScale(v.FacesLeft == pack.FacesRight ? -1 : 1, 1) * Matrix3x2.CreateTranslation(MathF.Round(v.X), MathF.Round(v.Y));
+                    dc.DrawBitmap(_g.Strip(pack), new RawRectF(-wide, up, wide, up + high), Math.Min(1, fade), Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
+                        new RawRectF(v.Frame * pack.Width, 0, (v.Frame + 1) * pack.Width, pack.Height), null);
+                    continue;
+                }
                 bool fine = detailed && size >= CompanionArt.DetailedFrom;
                 float cell = Math.Max(1, MathF.Round(3 * Scale * (fine ? 1 : size)));
                 int columns = fine ? (int)MathF.Round(VisitorSprites.Width * size) : VisitorSprites.Width;
@@ -372,6 +398,14 @@ sealed unsafe class Overlay : IDisposable
         if (alpha < 0.004f) return;
         Matrix3x2 m;
         var tint = Vector3.One;
+        if (p.Sprite == Sprite.Custom)
+        {
+            if (_g.Atlas.Pack is not { } pack) return;
+            // Named frames play as an animation; a plain sheet is a set of different pictures.
+            int frame = pack.Animations["idle"].Frames.Length > 1 ? pack.Animations["idle"].At(p.Age + p.Phase) : p.Tint % pack.Frames.Length;
+            Add(SpriteAtlas.FirstCustom + frame, w, w * pack.Height / pack.Width, tint, alpha, Rotated(p.Rotation, 1, 1, p.X, p.Y));
+            return;
+        }
         switch (p.Sprite)
         {
             case Sprite.SnowSoft:

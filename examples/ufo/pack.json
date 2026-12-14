@@ -1,0 +1,12 @@
+{
+  // A visitor crosses the screen now and then. Leave "seasons" out to see it in any weather.
+  "name": "Flying saucer",
+  "type": "visitor",
+  "image": "sheet.png",
+  "frameWidth": 20,
+  "frameHeight": 12,
+  "flies": true,
+  "speed": 90,
+  "seasons": ["Fireflies", "Snow"],
+  "animations": { "idle": { "frames": [0, 1], "fps": 4 }, "walk": { "frames": [0, 1], "fps": 6 } }
+}

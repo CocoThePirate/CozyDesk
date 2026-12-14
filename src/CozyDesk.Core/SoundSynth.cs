@@ -32,6 +32,30 @@ public sealed class SoundSynth(int sampleRate = 32000)
         return sound;
     }
 
+    int _chime = int.MaxValue;
+    bool _rising;
+
+    public bool Chiming => _chime != int.MaxValue;
+
+    /// <summary>A few soft bell notes: rising when the break begins, falling when it is over. Ignores the ambient volume.</summary>
+    public void Chime(bool rising) => (_chime, _rising) = (0, rising);
+
+    float ChimeVoice()
+    {
+        if (_chime == int.MaxValue) return 0;
+        float t = _chime++ / (float)sampleRate, sound = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            float since = t - i * 0.2f;
+            if (since < 0) break;
+            float pitch = (_rising ? i : 3 - i) switch { 0 => 523.25f, 1 => 659.25f, 2 => 783.99f, _ => 1046.5f };
+            float strike = Math.Min(1, since * 120) * MathF.Exp(-since * 2.6f), a = since * pitch * MathF.Tau;
+            sound += strike * (MathF.Sin(a) + 0.22f * MathF.Sin(2.76f * a) * MathF.Exp(-since * 6) + 0.12f * MathF.Sin(2 * a));
+        }
+        if (t > 3.2f) _chime = int.MaxValue;
+        return sound * 0.085f;
+    }
+
     struct Channel { public float RainLow, RainHigh, Brown, WindBand, WindLow, PopLow; }
 
     /// <summary>Fills interleaved stereo 16-bit samples, gliding to the requested levels to avoid clicks.</summary>
@@ -61,13 +85,13 @@ public sealed class SoundSynth(int sampleRate = 32000)
             }
             _pop *= _popDecay;
 
-            float hoot = HootVoice() * 0.22f;
-            stereo[i] = Render(ref _left, 1 - _popPan, hoot);
-            stereo[i + 1] = Render(ref _right, _popPan, hoot);
+            float hoot = HootVoice() * 0.22f, chime = ChimeVoice();
+            stereo[i] = Render(ref _left, 1 - _popPan, hoot, chime);
+            stereo[i + 1] = Render(ref _right, _popPan, hoot, chime);
         }
     }
 
-    short Render(ref Channel c, float pan, float hoot)
+    short Render(ref Channel c, float pan, float hoot, float chime)
     {
         float noise = Noise();
         c.RainLow += (noise - c.RainLow) * 0.42f;
@@ -85,7 +109,7 @@ public sealed class SoundSynth(int sampleRate = 32000)
         c.WindBand += f * high;
         float wind = c.WindBand * (0.35f + 0.9f * _gust);
 
-        float mix = (rain * _rain + fire * _fire + wind * _wind + hoot) * _master * 1.4f;
+        float mix = (rain * _rain + fire * _fire + wind * _wind + hoot) * _master * 1.4f + chime;
         return (short)(MathF.Tanh(mix) * 32000);
     }
 

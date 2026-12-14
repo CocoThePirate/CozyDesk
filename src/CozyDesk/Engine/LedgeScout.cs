@@ -46,13 +46,15 @@ sealed unsafe class LedgeScout
     double _nextList, _nextMove, _nextLook;
 
     /// <summary>True when <see cref="Fill"/> would give a different answer than before.</summary>
-    public bool Update(double now, float scale)
+    /// <param name="inside">Also look inside windows for bars. Without it only their positions are used, and no pictures are taken.</param>
+    public bool Update(double now, float scale, bool inside)
     {
         bool changed = false;
+        if (!inside) foreach (var w in _windows) if (w.Bars.Count > 0) { w.Bars.Clear(); changed = true; }
         if (_look is { IsCompleted: true } done)
         {
             _look = null;
-            if (done.IsCompletedSuccessfully) changed |= Learn(done.Result, now);
+            if (done.IsCompletedSuccessfully && inside) changed |= Learn(done.Result, now);
         }
         if (now >= _nextList)
         {
@@ -67,6 +69,7 @@ sealed unsafe class LedgeScout
             foreach (var w in _windows)
                 if (!TryBounds(w.Handle, out var r) || r != w.Bounds) { _nextList = 0; break; } // dragged: list again next time round
         }
+        if (!inside) return changed;
         if (InputAge() < 1)
         {
             nint front = GetForegroundWindow();

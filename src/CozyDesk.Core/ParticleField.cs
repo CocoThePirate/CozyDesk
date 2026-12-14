@@ -1,7 +1,9 @@
 namespace CozyDesk.Core;
 
-public enum Sprite : byte { SnowSoft, SnowFlake, SnowStar, Petal, PetalSplit, Maple, Oak, Rain, Splash, Firefly }
-public enum Motion : byte { Falling, Settled, Splash, Puff, Raked }
+public enum Sprite : byte { SnowSoft, SnowFlake, SnowStar, Petal, PetalSplit, Maple, Oak, Rain, Splash, Firefly,
+    /// <summary>From a pack. Numbered to match its first cell in the sprite atlas.</summary>
+    Custom = 13 }
+public enum Motion : byte { Falling, Settled, Splash, Puff, Raked, Confetti }
 
 public struct Particle
 {
@@ -47,6 +49,7 @@ public sealed class ParticleField
     float _time, _spawnDebt;
     int _falling, _settled, _splashes;
     Weather _weather;
+    Pack? _pack;
     bool _autoMelt = true;
     float _carried, _sweepTime, _puffDebt;
 
@@ -81,6 +84,37 @@ public sealed class ParticleField
     /// <summary>Snow depth on one ledge, indexed by the same columns as <see cref="Pile"/>.</summary>
     public ReadOnlySpan<float> LedgePile(int ledge) => _ledgePile.AsSpan(ledge * _columns, _columns);
     public bool HasLedgeSnow { get; private set; }
+
+    /// <summary>Particles from a pack, shown instead of whatever the weather brings. Null for none.</summary>
+    public Pack? Pack
+    {
+        get => _pack;
+        set
+        {
+            if (_pack == value) return;
+            _pack = value;
+            for (int i = 0; i < Count;)
+            {
+                if (_pool[i].Sprite == Sprite.Custom) RemoveAt(i); // its picture is going away
+                else _pool[i++].Dying = true;
+            }
+        }
+    }
+
+    /// <summary>Throws a handful of petals into the air.</summary>
+    public void Celebrate(float x, float y, int count = 46)
+    {
+        for (int i = 0; i < count && _splashes < MaxSplashes && Count < Capacity; i++)
+        {
+            AddClump(x + Range(-14, 14) * Scale, y, Range(-190, 190), -Range(150, 520), Range(11, 20) * Scale);
+            ref var p = ref _pool[Count - 1];
+            p.Motion = Motion.Confetti;
+            p.Sprite = Next() < 0.6f ? Sprite.Petal : Sprite.PetalSplit;
+            p.Tint = (byte)(Next() * 3);
+            p.Life = Range(2.6f, 4.4f);
+            (p.Phase, p.PhaseSpeed, p.Rotation, p.Spin) = (Next() * MathF.Tau, Range(2, 5), Next() * MathF.Tau, Range(-2, 2));
+        }
+    }
 
     /// <summary>Whether a blizzard frosts the screen corners.</summary>
     public bool FrostAllowed { get; set; }
@@ -231,7 +265,7 @@ public sealed class ParticleField
         float gust = MathF.Sin(_time * 0.37f) * 0.5f + MathF.Sin(_time * 0.83f + 1.3f) * 0.3f + MathF.Sin(_time * 1.91f + 4.1f) * 0.2f;
         WindSpeed = ((float)scene.Wind * 1.6f + gust * (float)scene.Gust * 1.5f) * Scale;
 
-        int target = (int)MathF.Round(TargetCount(_weather, scene.Density, Width, Height, Scale) * Math.Clamp(intensity, 0, 1));
+        int target = (int)MathF.Round(TargetCount(_pack is null ? _weather : Weather.Sakura, scene.Density, Width, Height, Scale) * Math.Clamp(intensity, 0, 1));
         float speed = (float)scene.FallSpeed * (0.4f + 0.6f * intensity);
         float sizeScale = (float)scene.Size * Scale;
 
@@ -307,6 +341,16 @@ public sealed class ParticleField
                 p.Y += p.VY * dt;
                 p.Alpha = Math.Max(0, 1 - p.Age / p.Life);
                 return p.Age < p.Life;
+            case Motion.Confetti:
+                // Up with a whoosh, then down as slowly as petals should.
+                p.VY = Math.Min(p.VY + 620 * Scale * dt, 62 * Scale);
+                p.Drift *= MathF.Exp(-1.3f * dt);
+                p.Phase += p.PhaseSpeed * dt;
+                p.Rotation += p.Spin * dt;
+                p.X += (p.Drift + MathF.Sin(p.Phase) * 26 * Scale) * dt;
+                p.Y += p.VY * dt;
+                p.Alpha = Math.Clamp((p.Life - p.Age) * 1.4f, 0, 1);
+                return p.Age < p.Life;
             case Motion.Raked:
                 if (!Sweeping) return false;
                 if (_stage != SweepStage.Drive)
@@ -342,16 +386,16 @@ public sealed class ParticleField
             return true;
         }
 
-        bool rain = p.Sprite == Sprite.Rain, snow = p.Sprite <= Sprite.SnowStar;
+        bool rain = p.Sprite == Sprite.Rain, snow = p.Sprite <= Sprite.SnowStar, custom = p.Sprite == Sprite.Custom && _pack is not null;
         float sway = rain ? 0 : MathF.Sin(p.Phase) * p.Drift;
-        float vx = WindSpeed * (0.45f + 0.55f * p.Depth) * (rain ? 6 : 1) + sway;
+        float vx = WindSpeed * (0.45f + 0.55f * p.Depth) * (rain ? 6 : 1) + sway + (custom ? _pack!.Drift * Scale * (0.7f + 0.3f * p.Depth) : 0);
         float before = p.Y;
         p.X += vx * dt;
         p.Y += p.VY * speed * dt;
-        p.Rotation = rain ? MathF.Atan2(-vx, p.VY * speed) : p.Rotation + p.Spin * dt;
+        p.Rotation = rain || (custom && _pack!.PointsAlong) ? MathF.Atan2(-vx, p.VY * speed) : p.Rotation + p.Spin * dt;
         WrapX(ref p);
 
-        bool lands = rain || scene.Accumulate;
+        bool lands = rain || (scene.Accumulate && !(custom && !_pack!.Settles));
         // Only the nearer ones land on windows; the rest pass in front, or there would be a bare patch underneath.
         if (_ledgeCount > 0 && lands && !p.Dying && p.Depth > 0.5f && LedgeHit(p.X, before, p.Y) is >= 0 and var hit && LandOnLedge(p, hit, sizeScale))
         {
@@ -426,6 +470,18 @@ public sealed class ParticleField
         p.Phase = Next() * MathF.Tau;
         p.Rotation = Next() * MathF.Tau;
         float near = 0.45f + 0.55f * p.Depth, side = Next() < 0.5f ? -1 : 1, pick = Next();
+        if (_pack is { } pack)
+        {
+            p.Sprite = Sprite.Custom;
+            p.Tint = (byte)(Next() * pack.Frames.Length);
+            p.Size = pack.Size * Range(0.75f, 1.15f) * near * sizeScale;
+            p.VY = pack.Fall * Range(0.8f, 1.2f) * near * Scale;
+            p.Drift = pack.Sway * Range(0.6f, 1.3f) * Scale;
+            p.PhaseSpeed = Range(0.7f, 1.8f);
+            p.Spin = side * pack.Spin * Range(0.4f, 1.2f);
+            if (pack.Spin == 0) p.Rotation = 0;
+            return;
+        }
         switch (_weather)
         {
             case Weather.Snow:

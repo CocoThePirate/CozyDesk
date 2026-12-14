@@ -108,10 +108,10 @@ public sealed class LocalWeatherTests
 
         old.LocalWeather = new() { Enabled = true, Place = "Oslo", Latitude = 59.91, Longitude = 10.75 };
         old.SettleOnWindows = true;
-        old.Companion.Kind = CompanionKind.RedPanda;
+        old.Companion.Pets[0].Id = "RedPanda";
         var back = CozyConfig.FromJson(old.ToJson());
         Assert.Equal(old.LocalWeather, back.LocalWeather);
-        Assert.True(back.SettleOnWindows && back.Companion.Kind == CompanionKind.RedPanda);
+        Assert.True(back.SettleOnWindows && back.Companion.Pets[0].Id == "RedPanda");
         Assert.False(CozyConfig.FromJson("""{"version":2,"localWeather":{"enabled":true,"place":null,"latitude":900}}""").LocalWeather.Active);
     }
 }

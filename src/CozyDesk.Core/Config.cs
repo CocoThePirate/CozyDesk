@@ -6,7 +6,7 @@ namespace CozyDesk.Core;
 
 public enum Weather { Snow, Sakura, Autumn, Rain, Fireflies }
 public enum FrameMode { Eco, Balanced, Smooth }
-public enum CompanionKind { Cat, Fox, Mug, RedPanda, Owl, Frog, Capybara }
+public enum CompanionKind { Cat, Fox, Mug, RedPanda, Owl, Frog, Capybara, Gecko, Squirrel }
 public enum Theme { WarmEspresso, FrostedMorning }
 
 /// <summary>Everything a preset captures: how the weather looks and moves.</summary>
@@ -29,6 +29,8 @@ public sealed record Scene
     public double Gust { get; set; } = 30;
     public bool Accumulate { get; set; } = true;
     public bool FairyLights { get; set; }
+    /// <summary>A particle pack to show instead of the usual flakes or leaves. Empty for none.</summary>
+    public string Particles { get; set; } = "";
 
     /// <summary>Whether this weather leaves something on the taskbar that can be swept away.</summary>
     [JsonIgnore] public bool CanSweep => Accumulate && Weather is (Weather.Snow or Weather.Sakura or Weather.Autumn);
@@ -39,6 +41,7 @@ public sealed record Scene
     public void Sanitize()
     {
         if (!Enum.IsDefined(Weather)) Weather = Weather.Snow;
+        Particles ??= "";
         Opacity = Limits.Clamp(Opacity, 5, 100, 80);
         FallSpeed = Limits.Clamp(FallSpeed, 0.25, 3, 1);
         RampSeconds = Limits.Clamp(RampSeconds, 0, 20, 4);
@@ -65,18 +68,52 @@ public sealed record Preset
     ];
 }
 
+/// <summary>One companion and its usual spot on the taskbar.</summary>
+public sealed record PetSpot
+{
+    /// <summary>A <see cref="CompanionKind"/> by name, or a pack as "pack:folder".</summary>
+    public string Id { get; set; } = nameof(CompanionKind.Cat);
+    /// <summary>0 (left end of the taskbar) to 1 (right end).</summary>
+    public double Position { get; set; } = 0.82;
+}
+
 public sealed record Companion
 {
     public bool Visible { get; set; } = true;
-    public CompanionKind Kind { get; set; } = CompanionKind.Cat;
+    /// <summary>Up to three, in the order they were chosen. May be empty when there are flyers instead.</summary>
+    public List<PetSpot> Pets { get; set; } = [new()];
     /// <summary>Multiplier, 1 to 4.</summary>
     public double Size { get; set; } = 1;
     /// <summary>Redraw with more pixels when large, instead of enlarging the small sprite.</summary>
     public bool Detailed { get; set; } = true;
     /// <summary>Now and then yawn, stretch or chase something.</summary>
     public bool Antics { get; set; } = true;
-    /// <summary>0 (left end of the taskbar) to 1 (right end).</summary>
-    public double Position { get; set; } = 0.82;
+    /// <summary>Let them walk about, climb low windows and play together.</summary>
+    public bool Roam { get; set; } = true;
+
+    /// <summary>The best empty spot for a newcomer.</summary>
+    public double FreeSpot()
+    {
+        foreach (double spot in (ReadOnlySpan<double>)[0.82, 0.7, 0.58, 0.46, 0.34])
+            if (!Pets.Exists(p => Math.Abs(p.Position - spot) < 0.08)) return spot;
+        return 0.5;
+    }
+
+    public void Sanitize()
+    {
+        Size = Limits.Clamp(Size, 1, 4, 1);
+        Pets ??= [];
+        Pets.RemoveAll(p => p?.Id is null);
+        foreach (var p in Pets)
+        {
+            p.Position = Limits.Clamp(p.Position, 0, 1, 0.82);
+            if (!p.Id.StartsWith(Pack.IdPrefix, StringComparison.Ordinal))
+                p.Id = Enum.TryParse<CompanionKind>(p.Id, true, out var kind) && Enum.IsDefined(kind) ? kind.ToString() : "";
+        }
+        var seen = new HashSet<string>();
+        Pets.RemoveAll(p => p.Id.Length == 0 || !seen.Add(p.Id));
+        if (Pets.Count > Troupe.Max) Pets.RemoveRange(Troupe.Max, Pets.Count - Troupe.Max);
+    }
 }
 
 public sealed record Sound
@@ -129,7 +166,7 @@ public sealed record SeasonalVisitors
     }
 }
 
-/// <summary>Companions that fly. Any mix of them can be chosen, and they take the place of the one on the taskbar.</summary>
+/// <summary>Companions that fly. Any mix of them can be chosen, with or without others on the taskbar.</summary>
 public sealed record FlyingFriends
 {
     public bool Butterfly { get; set; }
@@ -153,7 +190,7 @@ public sealed record FlyingFriends
 
 public sealed record CozyConfig
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
     public bool Enabled { get; set; } = true;
@@ -177,6 +214,8 @@ public sealed record CozyConfig
     public SeasonalVisitors Visitors { get; set; } = new();
     public FlyingFriends Friends { get; set; } = new();
     public Sound Sound { get; set; } = new();
+    /// <summary>A soft chime when a focus session or its break ends, even with ambient sound off.</summary>
+    public bool FocusChime { get; set; } = true;
     public string Hotkey { get; set; } = Core.Hotkey.Default;
     public bool StartWithWindows { get; set; }
     public Theme Theme { get; set; } = Theme.WarmEspresso;
@@ -195,13 +234,12 @@ public sealed record CozyConfig
         LocalWeather ??= new();
         LocalWeather.Sanitize();
         Companion ??= new();
-        if (!Enum.IsDefined(Companion.Kind)) Companion.Kind = CompanionKind.Cat;
-        Companion.Size = Limits.Clamp(Companion.Size, 1, 4, 1);
-        Companion.Position = Limits.Clamp(Companion.Position, 0, 1, 0.82);
+        Companion.Sanitize();
         Visitors ??= new();
         Visitors.Sanitize();
         Friends ??= new();
         Friends.Sanitize();
+        if (Companion.Pets.Count == 0 && !Friends.Any) Companion.Pets.Add(new());
         Sound ??= new();
         Sound.Volume = Limits.Clamp(Sound.Volume, 0, 100, 40);
         Sound.Rain = Limits.Clamp(Sound.Rain, 0, 100, 60);
@@ -238,7 +276,21 @@ public static class ConfigMigrations
         // Files written before the "version" field existed are v1.
         int version = root["version"] is JsonValue v && v.TryGetValue(out int n) ? n : 1;
         if (version < 2) V1ToV2(root);
+        if (version < 3) V2ToV3(root);
         root["version"] = CozyConfig.CurrentVersion;
+    }
+
+    // v2 had a single companion, with its kind and position directly on it.
+    static void V2ToV3(JsonObject root)
+    {
+        if (root["companion"] is not JsonObject companion || companion["pets"] is not null || companion["kind"] is not JsonValue kind) return;
+        var pet = new JsonObject { ["id"] = kind.DeepClone() };
+        if (Number(companion["position"]) is { } position) pet["position"] = position;
+        // Flyers used to take the place of the one on the taskbar.
+        bool flying = root["friends"] is JsonObject f && new[] { "butterfly", "bee", "bird" }.Any(k => f[k] is JsonValue v && v.TryGetValue(out bool on) && on);
+        companion["pets"] = flying ? new JsonArray() : new JsonArray(pet);
+        companion.Remove("kind");
+        companion.Remove("position");
     }
 
     // v1 was the flat pre-release layout: look settings at the root, "particleCount"
@@ -287,6 +339,8 @@ public sealed record EngineStatus
     public bool Falling { get; set; } = true;
     /// <summary>The real weather in words, or why it is unavailable. Empty when not used.</summary>
     public string Local { get; set; } = "";
+    /// <summary>The focus session in words. Empty when there is none.</summary>
+    public string Focus { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

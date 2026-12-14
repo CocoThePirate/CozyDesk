@@ -29,6 +29,9 @@ public partial class ControlWindow : Window
     bool _refreshing, _hotkeyOk = true, _naming;
     Button? _hotkeyButton;
     StackPanel _screenCard = null!;
+    UniformGrid _petGrid = null!;
+    readonly List<(ToggleButton Tile, Func<bool> Chosen)> _petTiles = [];
+    List<Pack> _packs = [];
     Scene _shown = new();
     bool _falling = true;
 
@@ -97,6 +100,7 @@ public partial class ControlWindow : Window
         (_shown, _falling) = (s.Scene, s.Falling);
         if (changed && !_push.IsEnabled) Refresh();
         StateText.Text = running && s.Local.Length > 0 ? s.Local : running ? $"{s.Particles:N0} particles drifting by" : s.State == "Off" ? $"Off. Press {s.Config.Hotkey} to switch on" : s.State;
+        _focusText.Text = s.Focus.Length > 0 ? s.Focus : "Your companions get out a book or a laptop and keep you company";
         Dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "Good" : "Muted");
         Badge.Text = string.Create(CultureInfo.CurrentCulture, $"{s.Fps:0} FPS  ·  {s.RamMb:0} MB RAM  ·  {s.CpuPercent:0.0}% CPU");
         // Don't fight the user: their unsent or in-progress edits win.
@@ -148,11 +152,14 @@ public partial class ControlWindow : Window
                 Content = new StackPanel { Children = { icon, new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center } } },
             };
             AutomationProperties.SetName(tile, name);
-            OnUserCheck(tile, _ => { bool mirrored = _config.LocalWeather.Enabled; _config.LocalWeather.Enabled = false; _config.Scene.Weather = weather; if (mirrored) Refresh(); });
-            _refresh.Add(() => tile.IsChecked = Mirroring ? _falling && _shown.Weather == weather : _config.Scene.Weather == weather);
+            OnUserCheck(tile, _ => { bool mirrored = _config.LocalWeather.Enabled; _config.LocalWeather.Enabled = false; bool custom = _config.Scene.Particles.Length > 0; _config.Scene.Weather = weather; _config.Scene.Particles = ""; if (mirrored || custom) Refresh(); });
+            _refresh.Add(() => tile.IsChecked = Mirroring ? _falling && _shown.Weather == weather : _config.Scene.Particles.Length == 0 && _config.Scene.Weather == weather);
             WeatherTiles.Children.Add(tile);
         }
 
+        _particleCard = Card(LookPage);
+        BuildParticles();
+        _refresh.Add(() => { foreach (var (tile, chosen) in _particleTiles) tile.IsChecked = chosen(); });
         BuildLocalWeather(Card(LookPage));
         var particles = Card(LookPage);
         Slider(particles, "Density", 1, 100, 1, v => v < 12 ? "A few" : v > 88 ? "Blizzard" : $"{v:0}%", () => _config.Scene.Density, v => _config.Scene.Density = v);
@@ -171,38 +178,35 @@ public partial class ControlWindow : Window
         Toggle(touches, "Fairy lights", "Strung along the top of the screen", () => _config.Scene.FairyLights, v => _config.Scene.FairyLights = v);
 
         var pet = Card(ExtrasPage);
-        Toggle(pet, "Desk companion", "Pick one for the taskbar, or any mix of the flyers", () => _config.Companion.Visible, v => _config.Companion.Visible = v);
-        var pets = new UniformGrid { Columns = 5, Margin = new(-4, 8, -4, 2) };
-        void Pet(string name, Image portrait, Func<bool> chosen, Action<bool> choose)
-        {
-            var tile = new ToggleButton
-            {
-                Style = (Style)FindResource("TileToggle"),
-                Content = new StackPanel { Children = { portrait, new TextBlock { Text = name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center } } },
-            };
-            AutomationProperties.SetName(tile, name);
-            OnUserCheck(tile, on => { choose(on); if (on) _config.Companion.Visible = true; Refresh(); });
-            _refresh.Add(() => tile.IsChecked = chosen());
-            pets.Children.Add(tile);
-        }
-        foreach (var kind in Enum.GetValues<CompanionKind>())
-            Pet(NameOf(kind), Portrait(kind), () => !_config.Friends.Any && _config.Companion.Kind == kind, _ =>
-            {
-                _config.Companion.Kind = kind;
-                _config.Friends = _config.Friends with { Butterfly = false, Bee = false, Bird = false };
-            });
-        Pet("Butterfly", Portrait(Animal.Butterfly), () => _config.Friends.Butterfly, on => _config.Friends.Butterfly = on);
-        Pet("Bee", Portrait(Animal.Bee), () => _config.Friends.Bee, on => _config.Friends.Bee = on);
-        Pet("Bird", Portrait(Animal.Songbird), () => _config.Friends.Bird, on => _config.Friends.Bird = on);
-        pet.Children.Add(pets);
+        Toggle(pet, "Desk companions", "Pick up to three for the taskbar, and any flyers you like", () => _config.Companion.Visible, v => _config.Companion.Visible = v);
+        _petGrid = new UniformGrid { Columns = 5, Margin = new(-4, 8, -4, 2) };
+        pet.Children.Add(_petGrid);
+        BuildPets();
+        _refresh.Add(() => { foreach (var (tile, chosen) in _petTiles) tile.IsChecked = chosen(); });
         BuildArea(pet);
-        var tips = Note("");
+        var tips = Note("Drag to move, click to pet, right-click for a focus timer");
         tips.Margin = new(0, 4, 0, 4);
         pet.Children.Add(tips);
-        _refresh.Add(() => tips.Text = _config.Friends.Any ? "Pick a taskbar companion to swap back" : "Drag it to move, click to pet, right-click to hide");
         Slider(pet, "Size", 1, 4, 0.25, v => $"{v:0.##}×", () => _config.Companion.Size, v => _config.Companion.Size = v);
         Toggle(pet, "Extra detail when large", $"Redrawn with more pixels from {CompanionArt.DetailedFrom:0.#}× up", () => _config.Companion.Detailed, v => _config.Companion.Detailed = v);
+        Toggle(pet, "Explore", "Stroll about, leap onto low windows and play together. The gecko takes the walls", () => _config.Companion.Roam, v => _config.Companion.Roam = v);
         Toggle(pet, "Idle antics", "Now and then a yawn, a stretch or a chase. The owl hoots at midnight if sound is on", () => _config.Companion.Antics, v => _config.Companion.Antics = v);
+
+        var focus = Card(ExtrasPage);
+        focus.Children.Add(Label("Focus timer"));
+        var left = Note("");
+        focus.Children.Add(left);
+        _focusText = left;
+        var timers = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 8, 0, 4) };
+        foreach (var (text, minutes) in new[] { ("25 min", 25), ("50 min", 50), ("Stop", 0) })
+        {
+            var start = new Button { Style = (Style)FindResource("PillButton"), Content = text, Margin = new(0, 0, 8, 0) };
+            AutomationProperties.SetName(start, minutes > 0 ? $"Focus for {minutes} minutes" : "Stop the focus timer");
+            start.Click += (_, _) => Tell(Ipc.Focus, minutes);
+            timers.Children.Add(start);
+        }
+        focus.Children.Add(timers);
+        Toggle(focus, "Chime", "A few soft bells when it's time for a break", () => _config.FocusChime, v => _config.FocusChime = v);
 
         var visitors = Card(ExtrasPage);
         Toggle(visitors, "Seasonal visitors", "Animals that suit the weather fly over or wander past", () => _config.Visitors.Enabled, v => _config.Visitors.Enabled = v);
@@ -210,12 +214,9 @@ public partial class ControlWindow : Window
         Slider(visitors, "Group size", 1, Visitors.MaxGroup, 1, v => v == 1 ? "One" : $"Up to {v:0}", () => _config.Visitors.Group, v => _config.Visitors.Group = (int)v);
         Slider(visitors, "How often", 1, 30, 1, v => $"{v:0} min", () => _config.Visitors.Minutes, v => _config.Visitors.Minutes = v);
         var summon = new Button { Style = (Style)FindResource("PillButton"), Content = "Call some over", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 2) };
-        summon.Click += (_, _) =>
-        {
-            if (_push.IsEnabled) Push();
-            if (_engine != 0) Native.PostMessageW(_engine, Ipc.Command, Ipc.Visit, 0);
-        };
+        summon.Click += (_, _) => Tell(Ipc.Visit);
         visitors.Children.Add(summon);
+        BuildPackCard(Card(ExtrasPage));
 
 
         var sound = Card(ExtrasPage);
@@ -312,6 +313,121 @@ public partial class ControlWindow : Window
     bool Mirroring => _config.LocalWeather.Active;
     Scene Showing => Mirroring ? _shown : _config.Scene;
     static string NameOf(CompanionKind kind) => kind == CompanionKind.RedPanda ? "Red panda" : kind.ToString();
+
+    TextBlock _focusText = null!;
+    StackPanel _particleCard = null!;
+    readonly List<(ToggleButton Tile, Func<bool> Chosen)> _particleTiles = [];
+
+    ToggleButton Tile(string name, Image portrait, Action<bool> choose)
+    {
+        var tile = new ToggleButton
+        {
+            Style = (Style)FindResource("TileToggle"), ToolTip = name.Length > 10 ? name : null,
+            Content = new StackPanel { Children = { portrait, new TextBlock { Text = name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis } } },
+        };
+        AutomationProperties.SetName(tile, name);
+        OnUserCheck(tile, on => { choose(on); Refresh(); });
+        return tile;
+    }
+
+    /// <summary>One tile for every companion, built in or from a pack. Choosing a fourth lets the first one go.</summary>
+    void BuildPets()
+    {
+        _petGrid.Children.Clear();
+        _petTiles.Clear();
+        foreach (var kind in Enum.GetValues<CompanionKind>()) Ground(NameOf(kind), kind.ToString(), Portrait(kind));
+        foreach (var pack in _packs.Where(p => p.Type == PackType.Companion)) Ground(pack.Name, pack.PetId, Portrait(pack));
+        Flyer("Butterfly", Animal.Butterfly, () => _config.Friends.Butterfly, on => _config.Friends.Butterfly = on);
+        Flyer("Bee", Animal.Bee, () => _config.Friends.Bee, on => _config.Friends.Bee = on);
+        Flyer("Bird", Animal.Songbird, () => _config.Friends.Bird, on => _config.Friends.Bird = on);
+
+        void Ground(string name, string id, Image portrait) => Add(name, portrait, () => _config.Companion.Pets.Exists(p => p.Id == id), on =>
+        {
+            var pets = _config.Companion.Pets;
+            if (on)
+            {
+                if (pets.Count >= Troupe.Max) pets.RemoveAt(0);
+                pets.Add(new() { Id = id, Position = _config.Companion.FreeSpot() });
+            }
+            else if (pets.Count > 1 || _config.Friends.Any) pets.RemoveAll(p => p.Id == id); // somebody has to stay
+        });
+        void Flyer(string name, Animal kind, Func<bool> chosen, Action<bool> set) => Add(name, Portrait(kind), chosen, on =>
+        {
+            if (on || _config.Companion.Pets.Count > 0 || FlyerCount() > 1) set(on);
+        });
+        int FlyerCount() => (_config.Friends.Butterfly ? 1 : 0) + (_config.Friends.Bee ? 1 : 0) + (_config.Friends.Bird ? 1 : 0);
+        void Add(string name, Image portrait, Func<bool> chosen, Action<bool> choose)
+        {
+            var tile = Tile(name, portrait, on => { choose(on); if (on) _config.Companion.Visible = true; });
+            _petTiles.Add((tile, chosen));
+            _petGrid.Children.Add(tile);
+        }
+    }
+
+    /// <summary>Shown only when there is a particle pack to choose.</summary>
+    void BuildParticles()
+    {
+        _particleCard.Children.Clear();
+        _particleTiles.Clear();
+        var packs = _packs.Where(p => p.Type == PackType.Particle).ToList();
+        ((Border)_particleCard.Parent).Visibility = packs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _particleCard.Children.Add(Label("Your own particles"));
+        _particleCard.Children.Add(Note("Pick a weather above to go back"));
+        var row = new UniformGrid { Columns = 5, Margin = new(-4, 8, -4, 0) };
+        foreach (var pack in packs)
+        {
+            var tile = Tile(pack.Name, Portrait(pack), on =>
+            {
+                _config.LocalWeather.Enabled = false;
+                // They land and gather like leaves, so the raker clears them.
+                (_config.Scene.Particles, _config.Scene.Weather) = (on ? pack.Id : "", Weather.Autumn);
+            });
+            _particleTiles.Add((tile, () => !Mirroring && _config.Scene.Particles == pack.Id));
+            row.Children.Add(tile);
+        }
+        _particleCard.Children.Add(row);
+    }
+
+    void BuildPackCard(StackPanel card)
+    {
+        card.Children.Add(Label("Your own art"));
+        var status = Note("");
+        card.Children.Add(status);
+        var open = new Button { Style = (Style)FindResource("PillButton"), Content = "Open folder", Margin = new(0, 0, 8, 0) };
+        var reload = new Button { Style = (Style)FindResource("PillButton"), Content = "Reload" };
+        card.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 8, 0, 4), Children = { open, reload } });
+        open.Click += (_, _) =>
+        {
+            try
+            {
+                PackExamples.Write(PackFolder);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(PackFolder) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { status.Text = "Couldn't open the folder: " + e.Message; }
+        };
+        reload.Click += (_, _) => { Load(); BuildPets(); BuildParticles(); Refresh(); Tell(Ipc.Reload); };
+        Load();
+        BuildPets();
+        BuildParticles();
+
+        void Load()
+        {
+            var problems = new List<string>();
+            _packs = PackLoader.Load(PackFolder, problems);
+            string found = _packs.Count == 0 ? "Add companions, visitors and particles from a picture and a small text file. The folder has examples to copy."
+                : _packs.Count == 1 ? $"1 pack loaded: {_packs[0].Name}" : $"{_packs.Count} packs loaded";
+            status.Text = problems.Count == 0 ? found : found + "\n" + string.Join("\n", problems.Take(6).Select(p => "Skipped " + p));
+        }
+    }
+
+    static string PackFolder => System.IO.Path.Combine(ConfigStore.Default().Directory, "Packs");
+
+    static Image Portrait(Pack pack)
+    {
+        var pixels = pack.Frames[pack.Animations["idle"].Frames[0]];
+        double zoom = Math.Min(2, 44.0 / Math.Max(pack.Width, pack.Height));
+        return Picture(pixels, pack.Width, pack.Height, zoom, new(0, Math.Max(0, 44 - pack.Height * zoom), 0, 4));
+    }
 
     /// <summary>A little map of the screen to say where the flyers should stay. Shown only when one is chosen.</summary>
     void BuildArea(StackPanel card)
@@ -554,7 +670,7 @@ public partial class ControlWindow : Window
     static Image Portrait(CompanionKind kind)
     {
         var pixels = new uint[CompanionArt.Width * CompanionArt.Height];
-        CompanionArt.Compose(pixels, kind, Weather.Fireflies, 5, -1000);
+        PetPainter.Compose(pixels, new uint[pixels.Length], CompanionArt.Width, CompanionArt.Height, false, new(kind, Pose.Sit, Weather.Fireflies, 5, -1000));
         return Picture(pixels, CompanionArt.Width, CompanionArt.Height, 2, new(0, -4, 0, 4));
     }
 
@@ -611,6 +727,19 @@ public partial class ControlWindow : Window
         var save = new ToggleButton { Style = (Style)FindResource("Chip"), Content = "+ Save", ToolTip = "Save the current look as a preset" };
         save.Checked += (_, _) => NamePreset();
         Presets.Children.Add(save);
+        var copy = new Button { Style = (Style)FindResource("ChipButton"), Content = "Copy code", ToolTip = "Copy this look and your companions as a short code to share" };
+        copy.Click += (_, _) => Say(copy, CopyText(ShareCode.Write(_config)) ? "Copied!" : "Clipboard is busy");
+        Presets.Children.Add(copy);
+        var paste = new Button { Style = (Style)FindResource("ChipButton"), Content = "Paste code", ToolTip = "Use a cozy:// code you have copied" };
+        paste.Click += (_, _) =>
+        {
+            if (ShareCode.Read(PasteText(), _config) is not { } shared) { Say(paste, "No cozy:// code"); return; }
+            shared.Enabled = true;
+            _config = shared;
+            Refresh();
+            Edited();
+        };
+        Presets.Children.Add(paste);
         foreach (var preset in Preset.BuiltIn.Concat(_config.CustomPresets))
         {
             var chip = new ToggleButton { Style = (Style)FindResource("Chip"), Content = preset.Name, Tag = preset };
@@ -625,6 +754,28 @@ public partial class ControlWindow : Window
             Presets.Children.Add(chip);
         }
         UpdatePresetSelection();
+    }
+
+    /// <summary>Another program can hold the clipboard for a moment, which WPF reports as an error.</summary>
+    static bool CopyText(string text)
+    {
+        try { Clipboard.SetDataObject(text, true); return true; }
+        catch (COMException) { return false; }
+    }
+
+    static string PasteText()
+    {
+        try { return Clipboard.GetText(); }
+        catch (COMException) { return ""; }
+    }
+
+    static async void Say(Button button, string text)
+    {
+        object before = button.Content;
+        button.Content = text;
+        button.IsEnabled = false;
+        await Task.Delay(1600);
+        (button.Content, button.IsEnabled) = (before, true);
     }
 
     void UpdatePresetSelection()
@@ -720,8 +871,13 @@ public partial class ControlWindow : Window
 
     void OnSweep(object sender, RoutedEventArgs e)
     {
-        if (_push.IsEnabled) Push(); // the engine must know about a just-changed weather first
-        if (_engine != 0) Native.PostMessageW(_engine, Ipc.Command, Ipc.Sweep, 0);
+        Tell(Ipc.Sweep);
+    }
+
+    void Tell(nint command, nint value = 0)
+    {
+        if (_push.IsEnabled) Push(); // the engine must know about a just-changed setting first
+        if (_engine != 0) Native.PostMessageW(_engine, Ipc.Command, command, value);
     }
 
     void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

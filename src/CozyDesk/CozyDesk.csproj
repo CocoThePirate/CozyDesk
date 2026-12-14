@@ -19,6 +19,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\cozy.ico" LogicalName="cozy.ico" />
     <EmbeddedResource Include="Assets\cozy-off.ico" LogicalName="cozy-off.ico" />
+    <EmbeddedResource Include="..\..\examples\**\*.*" LogicalName="examples/$([System.String]::Copy('%(RecursiveDir)%(Filename)%(Extension)').Replace('\','/'))" />
   </ItemGroup>
 
   <ItemGroup>

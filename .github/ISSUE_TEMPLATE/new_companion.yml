@@ -1,0 +1,43 @@
+name: New companion request
+description: Suggest an animal, object, visitor or particle, or share one you drew
+title: "New companion: "
+labels: [enhancement]
+body:
+  - type: input
+    id: who
+    attributes:
+      label: Who is it?
+      placeholder: A hedgehog with a tiny teacup
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind?
+      options:
+        - Companion on the taskbar
+        - Flying companion
+        - Seasonal visitor
+        - Particles
+    validations:
+      required: true
+  - type: textarea
+    id: habits
+    attributes:
+      label: What does it do?
+      description: How does it sit, move and sleep? Does it like rain? Any tricks?
+    validations:
+      required: true
+  - type: textarea
+    id: art
+    attributes:
+      label: Pictures
+      description: Reference photos, sketches or finished pixel art. You can attach a zipped pack. Please only share art you made or may share.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to help make it?
+      description: "You don't need to write code: [a PNG and a text file are enough](https://github.com/CocoThePirate/CozyDesk/blob/main/docs/CREATING_COMPANIONS.md)."
+      options:
+        - label: I can draw it
+        - label: I can code it

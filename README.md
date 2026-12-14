@@ -1,6 +1,6 @@
 # CozyDesk
 
-Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows desktop while you keep working. Clicks pass straight through, a small pixel-art friend naps on your taskbar, and the whole thing uses about 30 MB of memory.
+Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows desktop while you keep working. Clicks pass straight through, a few pixel-art friends wander along your taskbar, and the whole thing uses about 30 MB of memory.
 
 ![CozyDesk switching from snow to cherry blossoms while a pixel-art cat sits on the taskbar](docs/demo.gif)
 
@@ -13,6 +13,8 @@ Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/la
 ## Features
 
 ![Snow, sakura, autumn and rain](docs/weather.png)
+
+![A cat on a window, friends under a frog's umbrella, companions at their laptops, and petals when the break begins](docs/living.png)
 
 ![A tractor floating down to a window on balloons, and a man raking leaves off a chat box](docs/sweep.png)
 
@@ -29,14 +31,20 @@ Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/la
 - **Cleanup crew**: press **Clear snow** and a cat drives a tractor along the taskbar, then floats by balloon to each window with snow on it and clears those one at a time. In autumn and spring, someone comes by with a rake.
 - **Fairy lights** along the top of the screen.
 - **Seasonal visitors**: now and then, animals that suit the weather pass through. Cardinals and penguins in snow, geese and squirrels in autumn, ducklings and dragonflies in rain. Choose their size, how many come together and how often.
-- **Desk companion**: a cat, a fox, a steaming mug, a red panda, an owl, a capybara or a frog with a leaf umbrella. Or any mix of a butterfly, a bee and a bird, which drift around the part of the screen you choose. The cat bats at snowflakes and curls up in the rain, the red panda sleeps through everything, and the owl wakes up at night. Every so often one will yawn, stretch or chase a stray leaf. Drag it along the taskbar, click to pet it, right-click to hide it. Make it up to four times bigger and it is redrawn with more pixels.
+- **Desk companions**: up to three at once from a cat, fox, red panda, owl, frog, capybara, gecko, squirrel and a steaming mug, plus a butterfly, a bee and a bird that drift around the part of the screen you choose.
+- **They explore**: companions stroll along the taskbar, leap onto low windows, hop between them and scramble down when you move one. The gecko walks up the walls and across the ceiling.
+- **They get along**: they nap side by side, play tag, and huddle under the frog's leaf umbrella when it rains.
+- **Focus timer**: right-click a companion for 25 or 50 minutes. They get out a book or a laptop and work beside you, then celebrate with bells and petals when it's time for a break.
+- **Share your setup**: copy your look and companions as a short `cozy://` code and paste someone else's.
+- **Your own art**: add companions, visitors and particles with [a PNG and a small text file](docs/CREATING_COMPANIONS.md).
+- **Little habits**: the cat bats at snowflakes and curls up in the rain, the red panda sleeps through everything, and the owl wakes up at night. Every so often one will yawn, stretch or chase a stray leaf. Drag them anywhere and click to pet them. Make them up to four times bigger and they are redrawn with more pixels.
 - **Ambient sound**: rain, fireplace and wind, synthesized live. There are no audio files.
 - **Live controls**: density, opacity, size, fall speed, wind, gustiness and ramp-up time.
 - **Presets**: six built in, plus your own.
 - **Your choice of screen**: pick any monitor for the weather and companion, or show weather on all of them.
 - **Steps aside by itself** for fullscreen apps, battery saver, low battery, a locked PC or a display that is off.
 
-![All ten companions](docs/companions.png)
+![All twelve companions](docs/companions.png)
 
 ![The seasonal visitors](docs/visitors.png)
 
@@ -73,13 +81,16 @@ Prefer not to install? Use one of these instead:
 | Clear snow, leaves or petals | Button at the top of the control window, or right-click the tray icon |
 | Match the local weather | Control window → Look → Match my local weather |
 | Let snow settle on windows | Control window → Look → Settle on windows too |
+| Focus timer | Right-click a companion, or Control window → Extras → Focus timer |
+| Share or use a code | Control window → Copy code, Paste code |
+| Add your own art | Control window → Extras → Your own art |
 | Choose the monitor | Control window → System → Screen |
 | Change the shortcut | Control window → System → Toggle shortcut |
 | Delete a saved preset | Right-click it |
 
 On layouts with AltGr (Polish, for example), `Ctrl+Alt+C` is the same as `AltGr+C` and will stop that character from being typed. Choose another shortcut if you need it.
 
-From a terminal: `CozyDesk.exe --background` starts without the window, `--toggle` switches it on or off, `--sweep` clears the snow, `--visit` calls some animals over, and `--quit` stops it.
+From a terminal: `CozyDesk.exe --background` starts without the window, `--toggle` switches it on or off, `--sweep` clears the snow, `--visit` calls some animals over, `--focus 25` starts a focus session and `--focus 0` ends it, and `--quit` stops it.
 
 ## Performance
 
@@ -97,7 +108,7 @@ Measured with `tools/benchmark.ps1` on a Ryzen laptop (Radeon 780M, 2880×1800 a
 
 No garbage collections happened during any run. RAM is the private working set, the figure Task Manager shows, and the installed and portable versions, which carry their own runtime, add about 3 MB. The control window is a separate process that uses roughly 75 MB while open and nothing once closed. CPU figures vary by a point or two between runs.
 
-The optional features cost a little more. A full blizzard with everything on (settling on windows, frost, a large flock and three flyers) measured 35 MB and 5 to 7% of one core, and does allocate a little memory. On a dry day with local weather on and nothing to draw, CozyDesk stops animating and drops to about 0.1% of one core.
+The optional features cost a little more. A full blizzard with everything on (settling on windows, frost, a large flock and three flyers) measured 35 MB and 5 to 7% of one core, and does allocate a little memory. Three companions at 1.5× cost about 4% of one core while they rest and 7% on average while they explore. On a dry day with local weather on and nothing to draw, CozyDesk stops animating and drops to about 0.1% of one core.
 
 **What those numbers leave out.** While anything on screen moves, Windows itself has to keep recompositing the desktop, and that work is charged to the Desktop Window Manager rather than to CozyDesk. No overlay app can avoid it. In the runs above the compositor's GPU use rose from about 4% to somewhere between 8% and 20%. If you are stretching a battery, use Cozy Eco or let the battery rules pause it: when paused the overlay is hidden, so that cost disappears too.
 
@@ -117,7 +128,7 @@ CozyDesk.exe --settings   control window (WPF), a separate process
 
 ### Privacy
 
-CozyDesk goes online for two things only. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory.
+CozyDesk goes online for two things only. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows where those windows are. Share codes hold your look and companions and nothing else, and custom packs are pictures and settings that cannot run code.
 
 Settings are saved to `%APPDATA%\CozyDesk\config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else; copies with different homes can run side by side.
 
@@ -138,7 +149,14 @@ dotnet run --project src/CozyDesk          # run it
 | `src/CozyDesk/Engine` | Win32, Direct2D and the main loop |
 | `src/CozyDesk/Settings` | Control window |
 | `tests/CozyDesk.Tests` | Unit tests |
+| `examples` | Example packs: a ghost, paper planes and a flying saucer |
 | `installer` | MSI package, built with [WiX](https://wixtoolset.org) by `tools/publish.ps1` |
+
+## Contributing
+
+Drawings, bug reports and code are all welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or go straight to [making your own companion](docs/CREATING_COMPANIONS.md).
+
+![A ghost and paper planes from the example packs](docs/packs.png)
 
 ## License
 
