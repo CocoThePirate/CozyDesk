@@ -356,6 +356,12 @@ sealed unsafe class EngineApp : IDisposable
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException) { }
     }
 
+    public static void RemoveAutostart()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+        key?.DeleteValue("CozyDesk", throwOnMissingValue: false);
+    }
+
     public void OpenSettings()
     {
         if (IsWindow(_settings)) { PostMessageW(_settings, Ipc.Command, Ipc.OpenSettings, 0); return; }

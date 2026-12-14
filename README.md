@@ -22,14 +22,22 @@ Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Win
 
 ## Install
 
-Build the downloads yourself (see below), or get them from the Releases page if one has been published. Windows 10 or 11, 64-bit.
+1. Download **`CozyDesk-Setup.msi`** from the [Releases page](https://github.com/CocoThePirate/CozyDesk/releases).
+2. Open it and choose **Install**. It installs for your account only, so there is no administrator prompt.
+3. Find CozyDesk in the Start menu. Closing its window leaves it running in the tray.
+
+Needs 64-bit Windows 10 or 11. The installer is not code-signed, so SmartScreen may warn you: choose **More info → Run anyway** if you trust the source.
+
+**Update** by running a newer installer. It closes CozyDesk for you and keeps your settings.
+
+**Uninstall** from Windows Settings → Apps → Installed apps. Your settings stay in `%APPDATA%\CozyDesk`; delete that folder to remove them too.
+
+Prefer not to install? Use one of these instead:
 
 | File | Size | Needs |
 | --- | --- | --- |
-| `CozyDesk.exe` | 2 MB | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
 | `CozyDesk-portable.zip` | 54 MB | Nothing |
-
-The builds are not code-signed, so Windows SmartScreen may warn the first time a downloaded copy runs.
+| `CozyDesk.exe` | 2 MB | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
 ## Shortcuts
 
@@ -58,7 +66,7 @@ Measured with `tools/benchmark.ps1` on a Ryzen laptop (Radeon 780M, 2880×1800 a
 | Balanced, all monitors | 30 | 28 MB | 0.3% | 5.1% | 1.5% |
 | Balanced, sound on | 30 | 30 MB | 0.2% | 2.9% | 0.7% |
 
-No garbage collections happened during any run. RAM is the private working set, the figure Task Manager shows, and the portable build adds about 3 MB. The control window is a separate process that uses roughly 75 MB while open and nothing once closed. CPU figures vary by a point or two between runs.
+No garbage collections happened during any run. RAM is the private working set, the figure Task Manager shows, and the installed and portable versions, which carry their own runtime, add about 3 MB. The control window is a separate process that uses roughly 75 MB while open and nothing once closed. CPU figures vary by a point or two between runs.
 
 **What those numbers leave out.** While anything on screen moves, Windows itself has to keep recompositing the desktop, and that work is charged to the Desktop Window Manager rather than to CozyDesk. No overlay app can avoid it. In the runs above the compositor's GPU use rose from about 4% to somewhere between 8% and 20%. If you are stretching a battery, use Cozy Eco or let the battery rules pause it: when paused the overlay is hidden, so that cost disappears too.
 
@@ -84,7 +92,7 @@ Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
 ```powershell
 dotnet test                                # build everything and run the tests
 dotnet run --project src/CozyDesk          # run it
-.\tools\publish.ps1                        # make the two downloads in .\dist
+.\tools\publish.ps1                        # make the installer and other downloads in .\dist
 .\tools\benchmark.ps1                      # reproduce the table above
 ```
 
@@ -94,6 +102,7 @@ dotnet run --project src/CozyDesk          # run it
 | `src/CozyDesk/Engine` | Win32, Direct2D and the main loop |
 | `src/CozyDesk/Settings` | Control window |
 | `tests/CozyDesk.Tests` | Unit tests |
+| `installer` | MSI package, built with [WiX](https://wixtoolset.org) by `tools/publish.ps1` |
 
 ## License
 

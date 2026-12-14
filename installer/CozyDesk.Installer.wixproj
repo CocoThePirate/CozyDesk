@@ -1,0 +1,14 @@
+<!-- Built by tools/publish.ps1, which supplies Payload. Not part of the solution, so a plain build needs no installer tooling. -->
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>CozyDesk-Setup</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <DefineConstants>Version=$(Version);Payload=$(Payload)</DefineConstants>
+    <DebugType>none</DebugType>
+    <!-- Both intended: ICE91 notes that per-user files do not follow other users, ICE61 that the same version can be reinstalled. -->
+    <SuppressIces>ICE61;ICE91</SuppressIces>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+</Project>

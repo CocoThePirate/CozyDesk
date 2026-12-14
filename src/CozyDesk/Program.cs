@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO;
 using CozyDesk.Engine;
 
 namespace CozyDesk;
@@ -15,15 +17,20 @@ static class Program
 
         if (Has("--settings")) return Settings.SettingsApp.Launch();
 
+        // The installer runs --uninstall so no startup entry is left pointing at a missing file.
+        if (Has("--uninstall")) EngineApp.RemoveAutostart();
+        bool quit = Has("--quit") || Has("--uninstall");
+
         using var single = new Mutex(true, @"Local\CozyDesk.Engine", out bool first);
         if (!first)
         {
             nint engine = Native.FindWindowW(Ipc.EngineClass, null);
             Native.AllowSetForegroundWindow(uint.MaxValue);
-            if (engine != 0) Native.PostMessageW(engine, Ipc.Command, Has("--quit") ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Ipc.OpenSettings, 0);
+            if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Ipc.OpenSettings, 0);
+            if (quit) WaitForOthers();
             return 0;
         }
-        if (Has("--quit")) return 0;
+        if (quit) return 0;
 
         int bench = Array.FindIndex(args, a => a.Equals("--bench", StringComparison.OrdinalIgnoreCase));
         using var app = new EngineApp();
@@ -31,5 +38,13 @@ static class Program
         else if (!Has("--background")) app.OpenSettings();
         app.Run();
         return 0;
+    }
+
+    /// <summary>Returns once the engine and control window are really gone, so an upgrade can replace the file.</summary>
+    static void WaitForOthers()
+    {
+        foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Environment.ProcessPath)!))
+            using (process)
+                if (process.Id != Environment.ProcessId) process.WaitForExit(5000);
     }
 }

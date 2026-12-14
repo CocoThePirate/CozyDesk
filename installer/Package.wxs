@@ -1,0 +1,47 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- Per-user: installs without an administrator prompt. UpgradeCode must never change. -->
+  <Package Name="CozyDesk" Manufacturer="CozyDesk contributors" Version="$(Version)"
+           UpgradeCode="6F0B7A52-3C1E-4E0B-9D57-2A8C41E6B913" Scope="perUser" Compressed="yes">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of CozyDesk is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="CozyIcon" SourceFile="..\src\CozyDesk\Assets\cozy.ico" />
+    <Property Id="ARPPRODUCTICON" Value="CozyIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/CocoThePirate/CozyDesk" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="CozyDesk" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Component Id="App" Directory="INSTALLFOLDER" Guid="B3A0C1D7-91F4-4B7E-8E36-5D2F7C60A418">
+        <File Id="Exe" Source="$(Payload)" Name="CozyDesk.exe" />
+        <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="CozyDesk" Description="Cozy weather for your desktop"
+                  Target="[#Exe]" Icon="CozyIcon" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\CozyDesk" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+      </Component>
+    </Feature>
+
+    <!-- Stop a running copy first, otherwise Windows Installer reports the file as in use. -->
+    <CustomAction Id="QuitRunning" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]CozyDesk.exe&quot; --quit" Execute="immediate" Return="ignore" />
+    <CustomAction Id="CleanUp" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]CozyDesk.exe&quot; --uninstall" Execute="immediate" Return="ignore" />
+    <CustomAction Id="LaunchApp" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]CozyDesk.exe&quot;" Execute="immediate" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="QuitRunning" Before="InstallValidate" Condition="WIX_UPGRADE_DETECTED OR (Installed AND NOT REMOVE=&quot;ALL&quot;)" />
+      <Custom Action="CleanUp" Before="InstallValidate" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <ui:WixUI Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="License.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open CozyDesk now" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApp"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+  </Package>
+</Wix>
