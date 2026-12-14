@@ -1,0 +1,36 @@
+name: Mac test app
+
+on:
+  push:
+    branches: [mac-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Tests
+        run: dotnet test tests/CozyDesk.Tests -c Release
+      - name: Build the app
+        run: bash tools/make-mac-app.sh
+      - name: Run it and look
+        run: bash tools/check-mac-app.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-test-${{ matrix.os }}
+          path: |
+            dist/mac/*.zip
+            dist/mac/shots
