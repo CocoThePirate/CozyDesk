@@ -7,17 +7,18 @@ mkdir -p "$shots"
 sw_vers
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; } # macOS has no "timeout"
 bad=0
-for tile in 36 48 64; do
-  defaults write com.apple.dock tilesize -int $tile
+for tile in 24 30 36 42 48 24+app; do
+  defaults write com.apple.dock tilesize -int ${tile%+app}
+  [[ $tile == *+app ]] && { open -a TextEdit; open -a Calculator; sleep 4; } # running apps that are not pinned
   killall Dock; sleep 4
   echo "=== icon size $tile"
   echo -n "Real Dock (left, top, width, height): "
   within 20 osascript -e 'tell application "System Events" to tell process "Dock" to get {position, size} of list 1' || echo "not available here"
-  "$run" --report 25 > "$shots/report-$tile.txt" 2>&1 &
+  "$run" --report 16 > "$shots/report-$tile.txt" 2>&1 &
   app=$!
-  sleep 20
+  sleep 13
   echo "taking a picture"; within 15 screencapture -x "$shots/dock-$tile.png" || echo "no picture"
-  for i in $(seq 15); do kill -0 $app 2>/dev/null || break; sleep 1; done
+  for i in $(seq 10); do kill -0 $app 2>/dev/null || break; sleep 1; done
   if kill -0 $app 2>/dev/null; then
     echo "The app is stuck:"; within 20 sample $app 2 2>/dev/null | head -60
     kill -9 $app; bad=1

@@ -54,6 +54,9 @@ static unsafe class Program
         MakeMenu(target);
         Look();
 
+        // Otherwise macOS takes this for an app nobody is looking at and slows its timer down. The Mac may still go to sleep.
+        Send(Send(Send(Class("NSProcessInfo"), Sel("processInfo")), Sel("beginActivityWithOptions:reason:"), 0x00EFFFFF, Text("Animating the desktop")), Sel("retain"));
+
         nint timer = CFRunLoopTimerCreate(0, CFAbsoluteTimeGetCurrent() + 0.1, 1.0 / FramesPerSecond, 0, 0, &Tick, 0);
         // This has to be the system's own constant; the same text in another string is taken for a different mode.
         nint foundation = NativeLibrary.Load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
