@@ -1,0 +1,100 @@
+# CozyDesk
+
+Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows desktop while you keep working. Clicks pass straight through, a small pixel-art friend naps on your taskbar, and the whole thing uses about 28 MB of memory.
+
+![Snow, sakura, autumn and rain](docs/weather.png)
+
+## Features
+
+- **Five kinds of weather**: snow, sakura petals, maple and oak leaves, rain with splash ripples, and fireflies. All of the art is drawn in code and stays crisp at any DPI.
+- **Never in the way**: the overlay is click-through and stays out of Alt+Tab and the taskbar.
+- **Things settle**: snow, petals and leaves pile up along the top of the taskbar, then melt away.
+- **Fairy lights** along the top of the screen.
+- **Desk companion**: a cat, a fox or a steaming mug. The cat bats at snowflakes and curls up in the rain. Drag it along the taskbar, click to pet it, right-click to hide it.
+- **Ambient sound**: rain, fireplace and wind, synthesized live. There are no audio files.
+- **Live controls**: density, opacity, size, fall speed, wind, gustiness and ramp-up time.
+- **Presets**: six built in, plus your own.
+- **Steps aside by itself** for fullscreen apps, battery saver, low battery, a locked PC or a display that is off.
+
+| Warm Espresso | Frosted Morning |
+| --- | --- |
+| ![Dark theme](docs/espresso.png) | ![Light theme](docs/frosted.png) |
+
+## Install
+
+Build the downloads yourself (see below), or get them from the Releases page if one has been published. Windows 10 or 11, 64-bit.
+
+| File | Size | Needs |
+| --- | --- | --- |
+| `CozyDesk.exe` | 2 MB | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
+| `CozyDesk-portable.zip` | 54 MB | Nothing |
+
+The builds are not code-signed, so Windows SmartScreen may warn the first time a downloaded copy runs.
+
+## Shortcuts
+
+| Action | How |
+| --- | --- |
+| Toggle everything | `Ctrl+Alt+C`, or left-click the tray icon |
+| Presets, sound, companion, quit | Right-click the tray icon |
+| Change the shortcut | Control window → System → Toggle shortcut |
+| Delete a saved preset | Right-click it |
+
+On layouts with AltGr (Polish, for example), `Ctrl+Alt+C` is the same as `AltGr+C` and will stop that character from being typed. Choose another shortcut if you need it.
+
+From a terminal: `CozyDesk.exe --background` starts without the window, `--toggle` switches it on or off, and `--quit` stops it.
+
+## Performance
+
+Measured with `tools/benchmark.ps1` on a Ryzen laptop (Radeon 780M, 2880×1800 at 200%), over 20 seconds per row after a warm-up. "All monitors" adds a 3440×1440 screen.
+
+| Setup | FPS | RAM | CPU (as in Task Manager) | CPU (one core) | GPU |
+| --- | --- | --- | --- | --- | --- |
+| Switched off | 0 | 6.5 MB | 0.0% | 0.1% | 0% |
+| Cozy Eco, gentle snow | 24 | 28 MB | 0.3% | 4.4% | 0.8% |
+| Balanced, default snow | 30 | 28 MB | 0.2% | 2.5% | 0.9% |
+| Smooth, default snow | 60 | 28 MB | 0.4% | 6.5% | 1.7% |
+| Balanced, full blizzard | 30 | 28 MB | 0.3% | 4.5% | 1.7% |
+| Balanced, all monitors | 30 | 28 MB | 0.3% | 5.1% | 1.5% |
+| Balanced, sound on | 30 | 30 MB | 0.2% | 2.9% | 0.7% |
+
+No garbage collections happened during any run. RAM is the private working set, the figure Task Manager shows, and the portable build adds about 3 MB. The control window is a separate process that uses roughly 75 MB while open and nothing once closed. CPU figures vary by a point or two between runs.
+
+**What those numbers leave out.** While anything on screen moves, Windows itself has to keep recompositing the desktop, and that work is charged to the Desktop Window Manager rather than to CozyDesk. No overlay app can avoid it. In the runs above the compositor's GPU use rose from about 4% to somewhere between 8% and 20%. If you are stretching a battery, use Cozy Eco or let the battery rules pause it: when paused the overlay is hidden, so that cost disappears too.
+
+## How it works
+
+```
+CozyDesk.exe              engine: tray, hotkey, pause rules, overlay, companion, sound
+CozyDesk.exe --settings   control window (WPF), a separate process
+```
+
+- **Rendering**: each monitor gets one `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW` window with a DirectComposition swap chain. Every particle is a sprite from one pre-rendered atlas, drawn by Direct2D in a single batch. With particles spread over the whole screen, dirty rectangles would cover nearly everything, so CozyDesk caps the frame rate instead.
+- **One loop**: a single thread sleeps on a high-resolution timer until the next deadline. Particles live in a fixed pool that is never reallocated.
+- **Two GPUs**: on hybrid laptops it renders on the integrated GPU, so the discrete one is not woken up.
+- **Pausing**: fullscreen detection works per monitor, so a film on one screen does not stop the snow on the other. After 15 seconds with nothing showing, all GPU memory is released.
+- **Why not a web view?** A transparent browser surface the size of the screen costs several processes and far more memory than the rest of the app put together.
+
+Settings are saved to `%APPDATA%\CozyDesk\config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else.
+
+## Build
+
+Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+
+```powershell
+dotnet test                                # build everything and run the tests
+dotnet run --project src/CozyDesk          # run it
+.\tools\publish.ps1                        # make the two downloads in .\dist
+.\tools\benchmark.ps1                      # reproduce the table above
+```
+
+| Folder | Contents |
+| --- | --- |
+| `src/CozyDesk.Core` | Simulation, pixel art, sound synthesis, config and pause rules. No Windows dependencies. |
+| `src/CozyDesk/Engine` | Win32, Direct2D and the main loop |
+| `src/CozyDesk/Settings` | Control window |
+| `tests/CozyDesk.Tests` | Unit tests |
+
+## License
+
+[MIT](LICENSE). Uses [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) (MIT) for the DirectX bindings.

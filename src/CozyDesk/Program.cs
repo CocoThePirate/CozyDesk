@@ -1,0 +1,35 @@
+using CozyDesk.Engine;
+
+namespace CozyDesk;
+
+static class Program
+{
+    /// <summary>
+    /// One executable, two roles. The engine (tray, overlay, sound) is plain Win32 and never loads WPF;
+    /// the control window runs as a separate process, so closing it returns all of its memory.
+    /// </summary>
+    [STAThread]
+    static int Main(string[] args)
+    {
+        bool Has(string flag) => args.Contains(flag, StringComparer.OrdinalIgnoreCase);
+
+        if (Has("--settings")) return Settings.SettingsApp.Launch();
+
+        using var single = new Mutex(true, @"Local\CozyDesk.Engine", out bool first);
+        if (!first)
+        {
+            nint engine = Native.FindWindowW(Ipc.EngineClass, null);
+            Native.AllowSetForegroundWindow(uint.MaxValue);
+            if (engine != 0) Native.PostMessageW(engine, Ipc.Command, Has("--quit") ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Ipc.OpenSettings, 0);
+            return 0;
+        }
+        if (Has("--quit")) return 0;
+
+        int bench = Array.FindIndex(args, a => a.Equals("--bench", StringComparison.OrdinalIgnoreCase));
+        using var app = new EngineApp();
+        if (bench >= 0 && args.Length > bench + 2 && int.TryParse(args[bench + 1], out int seconds)) app.StartBenchmark(seconds, args[bench + 2]);
+        else if (!Has("--background")) app.OpenSettings();
+        app.Run();
+        return 0;
+    }
+}

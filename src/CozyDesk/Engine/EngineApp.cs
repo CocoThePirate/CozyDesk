@@ -1,0 +1,495 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using CozyDesk.Core;
+using Microsoft.Win32;
+using SharpGen.Runtime;
+using static CozyDesk.Engine.Native;
+
+namespace CozyDesk.Engine;
+
+/// <summary>
+/// Owns the tray icon, the hotkey, the pause rules and the one loop that drives everything.
+/// The loop sleeps in the kernel until the next deadline, so an idle or paused CozyDesk wakes once a second.
+/// </summary>
+sealed unsafe class EngineApp : IDisposable
+{
+    const int HotkeyId = 1;
+    const double PolicyInterval = 1, SaveDelay = 0.6, ReleaseGraphicsAfter = 15;
+
+    /// <summary>One monitor. The simulation outlives the GPU objects, which are dropped when idle.</summary>
+    sealed class Screen(nint monitor, RectI bounds, float scale, bool primary)
+    {
+        public readonly nint Monitor = monitor;
+        public readonly RectI Bounds = bounds;
+        public readonly float Scale = scale;
+        public readonly bool Primary = primary;
+        public readonly ParticleField Field = new((uint)Environment.TickCount | 1);
+        public Overlay? Overlay;
+        public int Ground;
+        public bool Fullscreen;
+    }
+
+    static EngineApp? s_instance;
+    static readonly List<(nint Handle, RectI Bounds, bool Primary)> s_enumerated = [];
+
+    readonly ConfigStore _store = ConfigStore.Default();
+    readonly nint _hwnd, _timer;
+    readonly uint _taskbarCreated;
+    readonly TrayIcon _tray;
+    readonly CompanionWindow _companion = new();
+    readonly Soundscape _soundscape = new();
+    readonly Ramp _ramp = new();
+    readonly List<Screen> _screens = [];
+
+    CozyConfig _config;
+    Graphics? _graphics;
+    nint _settings;
+    bool _quit, _locked, _displayOff, _hotkeyOk, _inMenu;
+    PauseReason _pause;
+    string _state = "", _trayTip = "";
+    double _nextFrame, _nextPolicy, _nextCritter, _saveAt = double.PositiveInfinity, _hiddenSince, _lastFrame, _graphicsRetryAt;
+    int _frames;
+    double _fps, _cpuPercent, _statAt;
+    TimeSpan _statCpu;
+
+    static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+
+    public EngineApp()
+    {
+        s_instance = this;
+        PreferEfficiency();
+        _config = _store.Load();
+        _timer = CreateWaitableTimerExW(0, 0, 2 /* HIGH_RESOLUTION */, 0x1F0003);
+        if (_timer == 0) _timer = CreateWaitableTimerExW(0, 0, 0, 0x1F0003);
+
+        RegisterClass(Ipc.EngineClass, &WndProc);
+        Overlay.RegisterWindowClass();
+        // A normal hidden window rather than a message-only one: those miss TaskbarCreated and display changes.
+        _hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, Ipc.EngineClass, "CozyDesk engine", WS_POPUP, 0, 0, 0, 0, 0, 0, GetModuleHandleW(0), 0);
+        _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+        WTSRegisterSessionNotification(_hwnd, 0);
+        Guid displayState = new("6fe69556-704a-47a0-8f24-c28d936fda47");
+        RegisterPowerSettingNotification(_hwnd, &displayState, 0);
+
+        _tray = new(_hwnd);
+        _companion.Moved = x => { _config.Companion.Position = x; Changed(); };
+        _companion.HideRequested = () => { _config.Companion.Visible = false; Changed(); };
+
+        RegisterHotkey();
+        if (_config.StartWithWindows) ApplyAutostart(); // keeps the path right if the app was moved
+        FindScreens();
+        UpdatePolicy();
+        if (!_hotkeyOk) _tray.Notify("Shortcut unavailable", $"{_config.Hotkey} is used by another app. Pick a different one in CozyDesk settings.");
+    }
+
+    // ---------------------------------------------------------------- loop
+
+    public void Run()
+    {
+        MSG msg;
+        while (!_quit)
+        {
+            while (PeekMessageW(&msg, 0, 0, 0, 1))
+            {
+                if (msg.Message == WM_QUIT) { _quit = true; break; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (_quit) break;
+            double wait = Step() - Now;
+            if (wait <= 0) continue;
+            long due = -(long)(wait * 10_000_000);
+            SetWaitableTimer(_timer, &due, 0, 0, 0, 0);
+            nint timer = _timer;
+            MsgWaitForMultipleObjectsEx(1, &timer, 5000, 0x4FF /* QS_ALLINPUT */, 4 /* INPUTAVAILABLE */);
+        }
+        if (double.IsFinite(_saveAt)) _store.Save(_config);
+        if (IsWindow(_settings)) PostMessageW(_settings, WM_CLOSE, 0, 0);
+    }
+
+    /// <summary>Does whatever is due and returns the time of the next deadline.</summary>
+    double Step()
+    {
+        double now = Now;
+        if (now >= _nextPolicy)
+        {
+            UpdatePolicy();
+            _nextPolicy = now + PolicyInterval;
+        }
+        if (now >= _saveAt)
+        {
+            _store.Save(_config);
+            _saveAt = double.PositiveInfinity;
+        }
+
+        double next = Math.Min(_nextPolicy, _saveAt);
+        if (Animating())
+        {
+            if (now >= _nextFrame)
+            {
+                Frame(now);
+                double interval = 1.0 / _config.TargetFps;
+                _nextFrame += interval;
+                if (_nextFrame < now) _nextFrame = now + interval; // fell behind: drop frames, don't race
+            }
+            next = Math.Min(next, _nextFrame);
+        }
+        if (_companion.Visible)
+        {
+            if (now >= _nextCritter)
+            {
+                _companion.Tick(_config.Companion.Kind, _config.Scene.Weather);
+                _nextCritter = now + 1.0 / CompanionArt.TicksPerSecond;
+            }
+            next = Math.Min(next, _nextCritter);
+        }
+        return next;
+    }
+
+    bool Active(Screen s) => _pause == PauseReason.None && (_config.Enabled || !_ramp.IsOff) && !(s.Fullscreen && _config.PauseOnFullscreen);
+
+    bool Animating()
+    {
+        if (Now < _graphicsRetryAt) return false;
+        foreach (var s in _screens) if (Active(s)) return true;
+        return false;
+    }
+
+    void Frame(double now)
+    {
+        float dt = (float)Math.Clamp(now - _lastFrame, 0.001, 0.1);
+        _lastFrame = now;
+        _ramp.Update(dt, _config.Enabled, _config.Scene.RampSeconds);
+        if (_ramp.IsOff && !_config.Enabled)
+        {
+            foreach (var s in _screens) s.Field.Clear();
+            UpdateVisibility();
+            return;
+        }
+
+        bool healthy = true;
+        try
+        {
+            _graphics ??= new Graphics();
+            float atlasScale = 0;
+            foreach (var s in _screens) atlasScale = Math.Max(atlasScale, s.Scale * (float)_config.Scene.Size);
+            _graphics.EnsureAtlas(atlasScale);
+            foreach (var s in _screens)
+            {
+                if (!Active(s)) continue;
+                s.Field.Update(dt, _config.Scene, _ramp.Value);
+                s.Overlay ??= new Overlay(_graphics, s.Bounds, s.Scale, s.Field);
+                healthy &= s.Overlay.Render(_config.Scene, _ramp.Value, dt);
+                s.Overlay.Show(true);
+            }
+        }
+        catch (Exception e) when (e is SharpGenException or InvalidOperationException) { healthy = false; }
+
+        _frames++;
+        if (!healthy) // driver update, GPU removed, remote session: rebuild shortly
+        {
+            ReleaseGraphics();
+            _graphicsRetryAt = now + 2;
+        }
+    }
+
+    void ReleaseGraphics()
+    {
+        foreach (var s in _screens) { s.Overlay?.Dispose(); s.Overlay = null; }
+        _graphics?.Dispose();
+        _graphics = null;
+    }
+
+    // ---------------------------------------------------------------- rules
+
+    void UpdatePolicy()
+    {
+        SYSTEM_POWER_STATUS power;
+        GetSystemPowerStatus(&power);
+        _pause = AutoPause.Evaluate(_config, new(_locked, _displayOff, power.Saver == 1, power.AC == 0, power.Percent <= 100 ? power.Percent : null));
+
+        foreach (var s in _screens)
+        {
+            s.Ground = FindGround(s);
+            s.Field.SetBounds(s.Bounds.Width, s.Bounds.Height, s.Ground - s.Bounds.Top, s.Scale);
+            s.Fullscreen = HasFullscreenWindow(s);
+        }
+        UpdateVisibility();
+
+        double now = Now, elapsed = now - _statAt;
+        if (elapsed >= 0.9)
+        {
+            var cpu = Environment.CpuUsage.TotalTime;
+            _cpuPercent = (cpu - _statCpu).TotalSeconds / elapsed / Environment.ProcessorCount * 100;
+            _fps = _frames / elapsed;
+            (_statAt, _statCpu, _frames) = (now, cpu, 0);
+        }
+        SendStatus();
+        BenchmarkTick(now);
+    }
+
+    void UpdateVisibility()
+    {
+        double now = Now;
+        bool any = false, primaryActive = false;
+        foreach (var s in _screens)
+        {
+            bool active = Active(s);
+            any |= active;
+            primaryActive |= active && s.Primary;
+            if (!active) s.Overlay?.Show(false);
+            if (s.Primary) _companion.Place(s.Bounds, s.Ground, s.Scale, _config.Companion.Position);
+        }
+        _companion.Show(primaryActive && _config.Enabled && _config.Companion.Visible);
+        _soundscape.Set(_config.Sound, primaryActive && _config.Enabled);
+
+        if (any) _hiddenSince = now;
+        else if (_graphics is not null && now - _hiddenSince > ReleaseGraphicsAfter)
+        {
+            // Long pause, typically a game: hand the video memory back.
+            ReleaseGraphics();
+            GC.Collect();
+        }
+
+        _state = !_config.Enabled ? "Off" : _pause switch
+        {
+            PauseReason.Locked => "Paused: locked",
+            PauseReason.DisplayOff => "Paused: display off",
+            PauseReason.BatterySaver => "Paused: battery saver",
+            PauseReason.LowBattery => "Paused: low battery",
+            _ => any ? "Running" : "Paused: fullscreen app",
+        };
+        string tip = $"CozyDesk: {_state}";
+        if (tip != _trayTip) _tray.Update(_config.Enabled, _trayTip = tip);
+    }
+
+    static int FindGround(Screen s)
+    {
+        nint bar = s.Primary ? FindWindowW("Shell_TrayWnd", null) : 0;
+        if (!s.Primary)
+            while ((bar = FindWindowExW(0, bar, "Shell_SecondaryTrayWnd", null)) != 0 && MonitorFromWindow(bar, 2) != s.Monitor) { }
+        RectI r;
+        if (bar == 0 || !IsWindowVisible(bar) || !GetWindowRect(bar, &r)) return s.Bounds.Bottom;
+        // Only a visible bar along the bottom counts; auto-hidden ones leave a sliver a few pixels high.
+        return r.Top > s.Bounds.Top + s.Bounds.Height / 2 && r.Top < s.Bounds.Bottom - 8 ? r.Top : s.Bounds.Bottom;
+    }
+
+    /// <summary>Checks the active window and whatever is on top mid-screen, so a film on one monitor counts while you work on another.</summary>
+    static bool HasFullscreenWindow(Screen s)
+    {
+        POINT centre = new() { X = (s.Bounds.Left + s.Bounds.Right) / 2, Y = (s.Bounds.Top + s.Bounds.Bottom) / 2 };
+        return IsFullscreen(GetForegroundWindow(), s) || IsFullscreen(GetAncestor(WindowFromPoint(centre), 2 /* GA_ROOT */), s);
+    }
+
+    static bool IsFullscreen(nint window, Screen s)
+    {
+        RectI r;
+        if (window == 0 || !GetWindowRect(window, &r) || !r.Covers(s.Bounds)) return false;
+        bool captioned = IsZoomed(window) && (GetWindowLongPtrW(window, -16) & 0xC00000) == 0xC00000;
+        return AutoPause.IsFullscreen(r, s.Bounds, ClassName(window), captioned);
+    }
+
+    void FindScreens()
+    {
+        ReleaseGraphics();
+        s_enumerated.Clear();
+        EnumDisplayMonitors(0, 0, &OnMonitor, 0);
+        var old = _screens.ToList();
+        _screens.Clear();
+        foreach (var (handle, bounds, primary) in s_enumerated)
+        {
+            if (!primary && !_config.AllMonitors) continue;
+            uint dpi = 96, y;
+            GetDpiForMonitor(handle, 0, &dpi, &y);
+            float scale = dpi / 96f;
+            _screens.Add(old.Find(s => s.Monitor == handle && s.Bounds == bounds && s.Scale == scale && s.Primary == primary)
+                ?? new(handle, bounds, scale, primary));
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    static int OnMonitor(nint monitor, nint dc, RectI* rect, nint data)
+    {
+        MONITORINFO info = new() { Size = (uint)sizeof(MONITORINFO) };
+        if (GetMonitorInfoW(monitor, &info)) s_enumerated.Add((monitor, info.Monitor, (info.Flags & 1) != 0));
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    /// <summary>Call after editing <see cref="_config"/> from the tray, hotkey or companion.</summary>
+    void Changed()
+    {
+        _saveAt = Now + SaveDelay;
+        _trayTip = "";
+        UpdatePolicy();
+    }
+
+    void Apply(CozyConfig next)
+    {
+        var old = _config;
+        _config = next;
+        if (old.Hotkey != next.Hotkey) RegisterHotkey();
+        if (old.StartWithWindows != next.StartWithWindows) ApplyAutostart();
+        if (old.AllMonitors != next.AllMonitors) FindScreens();
+        _saveAt = Now + SaveDelay;
+        if (old.Enabled != next.Enabled) _trayTip = "";
+        _nextPolicy = 0;
+    }
+
+    void RegisterHotkey()
+    {
+        UnregisterHotKey(_hwnd, HotkeyId);
+        _hotkeyOk = Hotkey.TryParse(_config.Hotkey, out var h) && RegisterHotKey(_hwnd, HotkeyId, h.Modifiers | 0x4000 /* NOREPEAT */, h.Key);
+    }
+
+    void ApplyAutostart()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (_config.StartWithWindows) key.SetValue("CozyDesk", $"\"{Environment.ProcessPath}\" --background");
+            else key.DeleteValue("CozyDesk", throwOnMissingValue: false);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException) { }
+    }
+
+    public void OpenSettings()
+    {
+        if (IsWindow(_settings)) { PostMessageW(_settings, Ipc.Command, Ipc.OpenSettings, 0); return; }
+        using var process = Process.Start(Environment.ProcessPath!, "--settings");
+    }
+
+    void SendStatus()
+    {
+        if (_settings == 0) return;
+        if (!IsWindow(_settings)) { _settings = 0; return; }
+        int particles = 0;
+        foreach (var s in _screens) if (Active(s)) particles += s.Field.Count;
+        var status = new EngineStatus
+        {
+            Config = _config, Fps = _fps, RamMb = PrivateMemoryMb(), CpuPercent = _cpuPercent,
+            Particles = particles, State = _state, HotkeyOk = _hotkeyOk,
+        };
+        SendText(_settings, Ipc.Status, JsonSerializer.Serialize(status, CozyJson.Default.EngineStatus), _hwnd);
+    }
+
+    // ---------------------------------------------------------------- messages
+
+    [UnmanagedCallersOnly]
+    static nint WndProc(nint h, uint m, nint w, nint l)
+    {
+        if (s_instance is { } app && app._hwnd == h && app.Handle(m, w, l)) return 1;
+        return DefWindowProcW(h, m, w, l);
+    }
+
+    bool Handle(uint message, nint w, nint l)
+    {
+        if (message == _taskbarCreated)
+        {
+            _tray.Forget();
+            Changed();
+            return true;
+        }
+        switch (message)
+        {
+            case WM_HOTKEY:
+                _config.Enabled = !_config.Enabled;
+                Changed();
+                return true;
+            case TrayIcon.CallbackMessage:
+                uint what = (uint)l & 0xFFFF;
+                if (what == 0x400 /* NIN_SELECT */) { _config.Enabled = !_config.Enabled; Changed(); }
+                else if (what == 0x7B /* WM_CONTEXTMENU */) ShowMenu();
+                return true;
+            case WM_TIMER:
+                Step(); // keeps the weather moving while the menu's own message loop is running
+                return true;
+            case Ipc.Command:
+                if (w == Ipc.OpenSettings) OpenSettings();
+                else if (w == Ipc.Toggle) { _config.Enabled = !_config.Enabled; Changed(); }
+                else if (w == Ipc.Quit) _quit = true;
+                return true;
+            case WM_COPYDATA:
+                var (kind, text) = ReadText(l);
+                if (kind == Ipc.Hello) { _settings = w; SendStatus(); }
+                else if (kind == Ipc.ApplyConfig)
+                    try { Apply(CozyConfig.FromJson(text)); }
+                    catch (Exception e) when (e is JsonException or InvalidOperationException) { return false; }
+                return true;
+            case WM_DISPLAYCHANGE:
+                FindScreens();
+                _nextPolicy = 0;
+                return false;
+            case WM_WTSSESSION_CHANGE:
+                if (w == 7 /* LOCK */) _locked = true;
+                else if (w == 8 /* UNLOCK */) _locked = false;
+                else return true;
+                UpdatePolicy();
+                return true;
+            case WM_POWERBROADCAST:
+                if (w == 0x8013 /* PBT_POWERSETTINGCHANGE */) _displayOff = *(int*)(l + 20) == 0;
+                _nextPolicy = 0;
+                return true;
+            case WM_ENDSESSION when w != 0:
+                _store.Save(_config);
+                return true;
+        }
+        return false;
+    }
+
+    void ShowMenu()
+    {
+        if (_inMenu) return;
+        _inMenu = true;
+        SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
+        var result = _tray.ShowMenu(_config);
+        KillTimer(_hwnd, 1);
+        _inMenu = false;
+        if (result == MenuResult.Changed) Changed();
+        else if (result == MenuResult.Open) OpenSettings();
+        else if (result == MenuResult.Quit) _quit = true;
+    }
+
+    // ---------------------------------------------------------------- benchmark
+
+    string? _benchFile;
+    double _benchSeconds, _benchStart, _benchFrom = double.PositiveInfinity;
+    TimeSpan _benchCpu;
+    long _benchAllocated;
+    int _benchCollections;
+    bool _benchMeasuring;
+
+    /// <summary>Measures the current config after a 12 second warm-up, writes JSON, then exits.</summary>
+    public void StartBenchmark(int seconds, string file) =>
+        (_benchFile, _benchSeconds, _benchFrom) = (file, seconds, Now + 12);
+
+    void BenchmarkTick(double now)
+    {
+        if (_benchFile is null || now < _benchFrom) return;
+        if (!_benchMeasuring)
+        {
+            (_benchMeasuring, _benchFrom, _benchStart) = (true, now + _benchSeconds, now);
+            (_benchCpu, _benchAllocated, _benchCollections) = (Environment.CpuUsage.TotalTime, GC.GetAllocatedBytesForCurrentThread(), GC.CollectionCount(0));
+            return;
+        }
+        double elapsed = now - _benchStart, cpu = (Environment.CpuUsage.TotalTime - _benchCpu).TotalSeconds;
+        int particles = 0;
+        foreach (var s in _screens) particles += s.Field.Count;
+        FormattableString json = $$"""{"state":"{{_state}}","mode":"{{_config.FrameMode}}","weather":"{{_config.Scene.Weather}}","screens":{{_screens.Count}},"particles":{{particles}},"fps":{{_fps:0.0}},"ramMb":{{PrivateMemoryMb():0.0}},"cpuPercentOfOneCore":{{cpu / elapsed * 100:0.00}},"cpuPercentTaskManager":{{cpu / elapsed / Environment.ProcessorCount * 100:0.000}},"allocatedBytesPerSecond":{{(GC.GetAllocatedBytesForCurrentThread() - _benchAllocated) / elapsed:0}},"collections":{{GC.CollectionCount(0) - _benchCollections}}}""";
+        File.WriteAllText(_benchFile, FormattableString.Invariant(json));
+        _quit = true;
+    }
+
+    public void Dispose()
+    {
+        _tray.Dispose();
+        _soundscape.Dispose();
+        _companion.Dispose();
+        ReleaseGraphics();
+        s_instance = null;
+        DestroyWindow(_hwnd);
+    }
+}

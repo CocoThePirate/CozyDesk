@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CozyDesk.Core/CozyDesk.Core.csproj" />
+    <Project Path="src/CozyDesk/CozyDesk.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CozyDesk.Tests/CozyDesk.Tests.csproj" />
+  </Folder>
+</Solution>

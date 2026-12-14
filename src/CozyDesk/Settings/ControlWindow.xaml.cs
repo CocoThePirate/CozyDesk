@@ -1,0 +1,460 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using CozyDesk.Core;
+using CozyDesk.Engine;
+
+namespace CozyDesk.Settings;
+
+/// <summary>
+/// The control window. It edits a copy of the config and sends it to the engine, which applies and saves it;
+/// changes made elsewhere (tray, hotkey, dragging the companion) come back in the engine's status message.
+/// </summary>
+public partial class ControlWindow : Window
+{
+    readonly List<Action> _refresh = [];
+    readonly DispatcherTimer _push = new() { Interval = TimeSpan.FromMilliseconds(40) };
+    readonly DispatcherTimer _connect = new() { Interval = TimeSpan.FromSeconds(1) };
+    CozyConfig _config = ConfigStore.Default().Load();
+    nint _hwnd, _engine;
+    bool _refreshing, _hotkeyOk = true, _naming;
+    Button? _hotkeyButton;
+
+    public ControlWindow()
+    {
+        InitializeComponent();
+        using (var icon = typeof(ControlWindow).Assembly.GetManifestResourceStream("cozy.ico")!)
+        {
+            var frames = new IconBitmapDecoder(icon, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames;
+            Logo.Source = frames[4];
+            Icon = frames[3];
+        }
+        OnUserCheck(Master, on => _config.Enabled = on);
+        BuildPages();
+        Refresh();
+        _push.Tick += (_, _) => Push();
+        _connect.Tick += (_, _) => Connect();
+    }
+
+    // ---------------------------------------------------------------- engine link
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _hwnd = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(_hwnd).AddHook(Hook);
+        int round = 2;
+        DwmSetWindowAttribute(_hwnd, 33 /* WINDOW_CORNER_PREFERENCE */, ref round, 4); // ignored on Windows 10
+        Connect();
+        _connect.Start();
+    }
+
+    void Connect()
+    {
+        if (_engine != 0 && Native.IsWindow(_engine)) return;
+        _engine = Native.FindWindowW(Ipc.EngineClass, null);
+        if (_engine != 0) Native.SendText(_engine, Ipc.Hello, "", _hwnd);
+        else StateText.Text = "Starting the weather engine…";
+    }
+
+    nint Hook(nint hwnd, int message, nint w, nint l, ref bool handled)
+    {
+        if (message == Native.WM_COPYDATA)
+        {
+            var (kind, text) = Native.ReadText(l);
+            handled = true;
+            if (kind == Ipc.Status && JsonSerializer.Deserialize(text, CozyJson.Default.EngineStatus) is { } status)
+                Dispatcher.BeginInvoke(() => Show(status)); // answer the engine first, draw later
+            return 1;
+        }
+        if (message == (int)Ipc.Command && w == Ipc.OpenSettings)
+        {
+            handled = true;
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+        }
+        return 0;
+    }
+
+    void Show(EngineStatus s)
+    {
+        _hotkeyOk = s.HotkeyOk;
+        bool running = s.State == "Running";
+        StateText.Text = running ? $"{s.Particles:N0} particles drifting by" : s.State == "Off" ? $"Off. Press {s.Config.Hotkey} to switch on" : s.State;
+        Dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "Good" : "Muted");
+        Badge.Text = string.Create(CultureInfo.CurrentCulture, $"{s.Fps:0} FPS  ·  {s.RamMb:0} MB RAM  ·  {s.CpuPercent:0.0}% CPU");
+        // Don't fight the user: their unsent or in-progress edits win.
+        if (!_push.IsEnabled && Mouse.LeftButton == MouseButtonState.Released && !_naming && s.Config.ToJson() != _config.ToJson())
+        {
+            _config = s.Config.Sanitize();
+            Refresh();
+        }
+        else UpdateHotkeyButton();
+    }
+
+    void Edited()
+    {
+        if (_refreshing) return;
+        _push.Start();
+        UpdatePresetSelection();
+        EcoText.Text = EcoLabel();
+    }
+
+    void Push()
+    {
+        _push.Stop();
+        if (_engine != 0) Native.SendText(_engine, Ipc.ApplyConfig, _config.ToJson(), _hwnd);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        if (_push.IsEnabled) Push();
+        base.OnClosed(e);
+    }
+
+    // ---------------------------------------------------------------- pages
+
+    void BuildPages()
+    {
+        foreach (var weather in Enum.GetValues<Weather>())
+        {
+            var icon = new System.Windows.Shapes.Path
+            {
+                Data = Icons.For(weather), Width = 24, Height = 24, StrokeThickness = 1.6, Margin = new(0, 0, 0, 5),
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+            };
+            icon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Accent");
+            string name = weather.ToString();
+            var tile = new RadioButton
+            {
+                Style = (Style)FindResource("Tile"), GroupName = "Weather",
+                Content = new StackPanel { Children = { icon, new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center } } },
+            };
+            AutomationProperties.SetName(tile, name);
+            OnUserCheck(tile, _ => _config.Scene.Weather = weather);
+            _refresh.Add(() => tile.IsChecked = _config.Scene.Weather == weather);
+            WeatherTiles.Children.Add(tile);
+        }
+
+        var particles = Card(LookPage);
+        Slider(particles, "Density", 1, 100, 1, v => v < 12 ? "A few" : v > 88 ? "Blizzard" : $"{v:0}%", () => _config.Scene.Density, v => _config.Scene.Density = v);
+        Slider(particles, "Opacity", 5, 100, 1, v => $"{v:0}%", () => _config.Scene.Opacity, v => _config.Scene.Opacity = v);
+        Slider(particles, "Size", 0.5, 2.5, 0.05, v => $"{v:0.00}×", () => _config.Scene.Size, v => _config.Scene.Size = v);
+        var motion = Card(LookPage);
+        Slider(motion, "Fall speed", 0.25, 3, 0.05, v => $"{v:0.00}×", () => _config.Scene.FallSpeed, v => _config.Scene.FallSpeed = v);
+        Slider(motion, "Wind", -100, 100, 5, v => v == 0 ? "Still" : v < 0 ? $"← {-v:0}" : $"{v:0} →", () => _config.Scene.Wind, v => _config.Scene.Wind = v);
+        Slider(motion, "Gustiness", 0, 100, 5, v => $"{v:0}%", () => _config.Scene.Gust, v => _config.Scene.Gust = v);
+        Slider(motion, "Ramp-up time", 0, 20, 1, v => v == 0 ? "Instant" : $"{v:0} s", () => _config.Scene.RampSeconds, v => _config.Scene.RampSeconds = v);
+        var touches = Card(LookPage);
+        Toggle(touches, "Pile up on the taskbar", "Snow, petals and leaves settle, then melt away", () => _config.Scene.Accumulate, v => _config.Scene.Accumulate = v);
+        Toggle(touches, "Fairy lights", "Strung along the top of the screen", () => _config.Scene.FairyLights, v => _config.Scene.FairyLights = v);
+
+        var pet = Card(ExtrasPage);
+        Toggle(pet, "Desk companion", "Drag to move, click to pet, right-click to hide", () => _config.Companion.Visible, v => _config.Companion.Visible = v);
+        var pets = new UniformGrid { Rows = 1, Margin = new(-3, 8, -3, 2) };
+        foreach (var kind in Enum.GetValues<CompanionKind>())
+        {
+            var tile = new RadioButton
+            {
+                Style = (Style)FindResource("Tile"), GroupName = "Companion",
+                Content = new StackPanel { Children = { Portrait(kind), new TextBlock { Text = kind.ToString(), HorizontalAlignment = HorizontalAlignment.Center } } },
+            };
+            AutomationProperties.SetName(tile, kind.ToString());
+            OnUserCheck(tile, _ => { _config.Companion.Kind = kind; _config.Companion.Visible = true; Refresh(); });
+            _refresh.Add(() => tile.IsChecked = _config.Companion.Kind == kind);
+            pets.Children.Add(tile);
+        }
+        pet.Children.Add(pets);
+
+        var sound = Card(ExtrasPage);
+        Toggle(sound, "Ambient sound", "Synthesized live, no audio files", () => !_config.Sound.Muted, v => _config.Sound.Muted = !v);
+        Slider(sound, "Volume", 0, 100, 1, v => $"{v:0}%", () => _config.Sound.Volume, v => _config.Sound.Volume = v);
+        Slider(sound, "Soft rain", 0, 100, 1, v => $"{v:0}%", () => _config.Sound.Rain, v => _config.Sound.Rain = v);
+        Slider(sound, "Fireplace", 0, 100, 1, v => $"{v:0}%", () => _config.Sound.Fire, v => _config.Sound.Fire = v);
+        Slider(sound, "Gentle wind", 0, 100, 1, v => $"{v:0}%", () => _config.Sound.Wind, v => _config.Sound.Wind = v);
+
+        var performance = Card(SystemPage);
+        performance.Children.Add(Label("Frame rate"));
+        var modes = new UniformGrid { Rows = 1, Margin = new(-2, 6, -2, 4) };
+        foreach (var (mode, text) in new[] { (FrameMode.Eco, "Cozy Eco · 24"), (FrameMode.Balanced, "Balanced · 30"), (FrameMode.Smooth, "Smooth · 60") })
+        {
+            var segment = new RadioButton { Style = (Style)FindResource("Segment"), GroupName = "Fps", Content = text, FontSize = 12 };
+            OnUserCheck(segment, _ => _config.FrameMode = mode);
+            _refresh.Add(() => segment.IsChecked = _config.FrameMode == mode);
+            modes.Children.Add(segment);
+        }
+        performance.Children.Add(modes);
+        Toggle(performance, "Show on all monitors", "Each extra screen adds GPU work", () => _config.AllMonitors, v => _config.AllMonitors = v);
+
+        var pause = Card(SystemPage);
+        Toggle(pause, "Pause for fullscreen apps", "Games and films get the screen to themselves", () => _config.PauseOnFullscreen, v => _config.PauseOnFullscreen = v);
+        Toggle(pause, "Pause in battery saver", null, () => _config.PauseOnBatterySaver, v => _config.PauseOnBatterySaver = v);
+        Slider(pause, "Pause on battery below", 0, 100, 5, v => v == 0 ? "Never" : $"{v:0}%", () => _config.BatteryThreshold, v => _config.BatteryThreshold = (int)v);
+
+        var general = Card(SystemPage);
+        Toggle(general, "Start with Windows", null, () => _config.StartWithWindows, v => _config.StartWithWindows = v);
+        _hotkeyButton = new Button { Style = (Style)FindResource("PillButton"), ToolTip = "Click, then press a new shortcut" };
+        _hotkeyButton.Click += (_, _) => CaptureHotkey();
+        Row(general, "Toggle shortcut", null, _hotkeyButton);
+        _refresh.Add(UpdateHotkeyButton);
+    }
+
+    /// <summary>
+    /// Listens to state changes rather than clicks, because screen readers toggle without clicking.
+    /// Radio buttons report only being chosen; the one that lost the selection stays quiet.
+    /// </summary>
+    void OnUserCheck(ToggleButton button, Action<bool> action)
+    {
+        void Run(bool on)
+        {
+            if (_refreshing) return;
+            action(on);
+            Edited();
+        }
+        button.Checked += (_, _) => Run(true);
+        if (button is not RadioButton) button.Unchecked += (_, _) => Run(false);
+    }
+
+    StackPanel Card(Panel page)
+    {
+        var content = new StackPanel();
+        page.Children.Add(new Border { Style = (Style)FindResource("Card"), Child = content });
+        return content;
+    }
+
+    static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center };
+
+    static TextBlock Note(string text)
+    {
+        var note = new TextBlock { Text = text, FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        return note;
+    }
+
+    static void Row(Panel parent, string label, string? hint, FrameworkElement control)
+    {
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 10, 0), Children = { Label(label) } };
+        if (hint is not null) text.Children.Add(Note(hint));
+        DockPanel.SetDock(control, Dock.Right);
+        AutomationProperties.SetName(control, label);
+        parent.Children.Add(new DockPanel { Margin = new(0, 4, 0, 4), Children = { control, text } });
+    }
+
+    void Toggle(Panel parent, string label, string? hint, Func<bool> get, Action<bool> set)
+    {
+        var box = new ToggleButton { Style = (Style)FindResource("Switch") };
+        OnUserCheck(box, set);
+        _refresh.Add(() => box.IsChecked = get());
+        Row(parent, label, hint, box);
+    }
+
+    void Slider(Panel parent, string label, double min, double max, double step, Func<double, string> format, Func<double> get, Action<double> set)
+    {
+        var value = Note("");
+        value.TextAlignment = TextAlignment.Right;
+        value.VerticalAlignment = VerticalAlignment.Center;
+        var slider = new Slider
+        {
+            Minimum = min, Maximum = max, TickFrequency = step, IsSnapToTickEnabled = true,
+            SmallChange = step, LargeChange = (max - min) / 10, VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(slider, label);
+        slider.ValueChanged += (_, e) =>
+        {
+            value.Text = format(e.NewValue);
+            if (_refreshing) return;
+            set(Math.Round(e.NewValue, 2));
+            Edited();
+        };
+        _refresh.Add(() => { slider.Value = get(); value.Text = format(slider.Value); });
+        var row = new Grid { Margin = new(0, 3, 0, 3) };
+        row.ColumnDefinitions.Add(new() { Width = new(parent.Parent is Border && label.Length > 14 ? 142 : 92) });
+        row.ColumnDefinitions.Add(new());
+        row.ColumnDefinitions.Add(new() { Width = new(56) });
+        Grid.SetColumn(slider, 1);
+        Grid.SetColumn(value, 2);
+        row.Children.Add(Label(label));
+        row.Children.Add(slider);
+        row.Children.Add(value);
+        parent.Children.Add(row);
+    }
+
+    static Image Portrait(CompanionKind kind)
+    {
+        var pixels = new uint[CompanionArt.Width * CompanionArt.Height];
+        CompanionArt.Compose(pixels, kind, Weather.Fireflies, 5, -1000);
+        var bitmap = BitmapSource.Create(CompanionArt.Width, CompanionArt.Height, 96, 96, PixelFormats.Pbgra32, null, pixels, CompanionArt.Width * 4);
+        var image = new Image { Source = bitmap, Width = CompanionArt.Width * 2, Height = CompanionArt.Height * 2, Margin = new(0, -4, 0, 4) };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
+        return image;
+    }
+
+    // ---------------------------------------------------------------- state to screen
+
+    void Refresh()
+    {
+        _refreshing = true;
+        ApplyTheme();
+        Master.IsChecked = _config.Enabled;
+        foreach (var action in _refresh) action();
+        BuildPresets();
+        EcoText.Text = EcoLabel();
+        _refreshing = false;
+    }
+
+    string EcoLabel() => _config.FrameMode switch { FrameMode.Eco => "Cozy Eco", FrameMode.Smooth => "Smooth", _ => "Balanced" };
+
+    void ApplyTheme()
+    {
+        (string Key, string Dark, string Light)[] palette =
+        [
+            ("Back", "#2A201C", "#EAF1F8"), ("CardFill", "#382C26", "#FFFFFF"), ("Raised", "#4A3B33", "#DCE7F2"), ("Track", "#604D42", "#C3D2E1"),
+            ("Ink", "#F8EDE0", "#22324A"), ("Muted", "#C2AE9F", "#53677E"), ("Accent", "#E9A15B", "#3D7AB5"), ("Good", "#9CC488", "#3E9B6B"),
+        ];
+        foreach (var (key, dark, light) in palette)
+        {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(_config.Theme == Theme.WarmEspresso ? dark : light));
+            brush.Freeze();
+            Resources[key] = brush;
+        }
+        ThemeButton.ToolTip = _config.Theme == Theme.WarmEspresso ? "Switch to Frosted Morning" : "Switch to Warm Espresso";
+    }
+
+    void BuildPresets()
+    {
+        Presets.Children.Clear();
+        var save = new ToggleButton { Style = (Style)FindResource("Chip"), Content = "+ Save", ToolTip = "Save the current look as a preset" };
+        save.Checked += (_, _) => NamePreset();
+        Presets.Children.Add(save);
+        foreach (var preset in Preset.BuiltIn.Concat(_config.CustomPresets))
+        {
+            var chip = new ToggleButton { Style = (Style)FindResource("Chip"), Content = preset.Name, Tag = preset };
+            OnUserCheck(chip, _ => { _config.Scene = preset.Scene with { }; _config.Enabled = true; Refresh(); });
+            if (_config.CustomPresets.Contains(preset))
+            {
+                var delete = new MenuItem { Header = "Delete preset" };
+                delete.Click += (_, _) => { _config.CustomPresets.Remove(preset); BuildPresets(); Edited(); };
+                chip.ContextMenu = new ContextMenu { Items = { delete } };
+                chip.ToolTip = "Right-click to delete";
+            }
+            Presets.Children.Add(chip);
+        }
+        UpdatePresetSelection();
+    }
+
+    void UpdatePresetSelection()
+    {
+        bool nested = _refreshing;
+        _refreshing = true;
+        foreach (var child in Presets.Children)
+            if (child is ToggleButton { Tag: Preset p } chip) chip.IsChecked = p.Scene == _config.Scene;
+        _refreshing = nested;
+    }
+
+    void NamePreset()
+    {
+        _naming = true;
+        var box = new TextBox { Width = 130, MaxLength = 24, Padding = new(6, 3, 6, 3), Margin = new(0, 0, 6, 6), BorderThickness = new(1) };
+        box.SetResourceReference(BackgroundProperty, "Raised");
+        box.SetResourceReference(ForegroundProperty, "Ink");
+        box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Ink");
+        box.SetResourceReference(BorderBrushProperty, "Accent");
+        AutomationProperties.SetName(box, "Preset name");
+        Presets.Children[0].Visibility = Visibility.Collapsed;
+        Presets.Children.Insert(0, box);
+        box.BringIntoView();
+        box.Focus();
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Finish(true); else if (e.Key == Key.Escape) Finish(false); };
+        box.LostFocus += (_, _) => Finish(true);
+
+        void Finish(bool keep)
+        {
+            if (!_naming) return;
+            _naming = false;
+            string name = box.Text.Trim();
+            if (keep && name.Length > 0)
+            {
+                _config.CustomPresets.RemoveAll(p => p.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase));
+                _config.CustomPresets.Add(new() { Name = name, Scene = _config.Scene with { } });
+                Edited();
+            }
+            BuildPresets();
+        }
+    }
+
+    // ---------------------------------------------------------------- hotkey capture
+
+    bool _capturing;
+
+    void CaptureHotkey()
+    {
+        _capturing = true;
+        _hotkeyButton!.Content = "Press keys…";
+        Keyboard.Focus(_hotkeyButton); // a screen reader can press the button without focusing it
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (!_capturing) return;
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
+        if (key != Key.Escape)
+        {
+            string name = key is >= Key.D0 and <= Key.D9 ? ((int)(key - Key.D0)).ToString(CultureInfo.InvariantCulture) : key.ToString();
+            var mods = Keyboard.Modifiers;
+            string text = (mods.HasFlag(ModifierKeys.Control) ? "Ctrl+" : "") + (mods.HasFlag(ModifierKeys.Alt) ? "Alt+" : "")
+                + (mods.HasFlag(ModifierKeys.Shift) ? "Shift+" : "") + (mods.HasFlag(ModifierKeys.Windows) ? "Win+" : "") + name;
+            if (!Hotkey.TryParse(text, out _))
+            {
+                _hotkeyButton!.Content = "Add Ctrl, Alt or Win";
+                return;
+            }
+            _config.Hotkey = text;
+            _hotkeyOk = true;
+            Edited();
+        }
+        _capturing = false;
+        UpdateHotkeyButton();
+    }
+
+    void UpdateHotkeyButton()
+    {
+        if (_capturing || _hotkeyButton is null) return;
+        _hotkeyButton.Content = _hotkeyOk ? _config.Hotkey : $"{_config.Hotkey} (in use)";
+    }
+
+    // ---------------------------------------------------------------- window buttons
+
+    void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    void OnClose(object sender, RoutedEventArgs e) => Close();
+
+    void OnTheme(object sender, RoutedEventArgs e)
+    {
+        _config.Theme = _config.Theme == Theme.WarmEspresso ? Theme.FrostedMorning : Theme.WarmEspresso;
+        ApplyTheme();
+        Edited();
+    }
+
+    void OnTab(object sender, RoutedEventArgs e)
+    {
+        if (SystemPage is null) return; // raised once while the XAML is still loading
+        LookPage.Visibility = sender == TabLook ? Visibility.Visible : Visibility.Collapsed;
+        ExtrasPage.Visibility = sender == TabExtras ? Visibility.Visible : Visibility.Collapsed;
+        SystemPage.Visibility = sender == TabSystem ? Visibility.Visible : Visibility.Collapsed;
+        Pages.ScrollToTop();
+    }
+
+    [LibraryImport("dwmapi")]
+    private static partial int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+}

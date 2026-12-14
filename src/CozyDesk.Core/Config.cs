@@ -1,0 +1,199 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace CozyDesk.Core;
+
+public enum Weather { Snow, Sakura, Autumn, Rain, Fireflies }
+public enum FrameMode { Eco, Balanced, Smooth }
+public enum CompanionKind { Cat, Fox, Mug }
+public enum Theme { WarmEspresso, FrostedMorning }
+
+/// <summary>Everything a preset captures: how the weather looks and moves.</summary>
+public sealed record Scene
+{
+    public Weather Weather { get; set; } = Weather.Snow;
+    /// <summary>Percent, 5 to 100.</summary>
+    public double Opacity { get; set; } = 80;
+    /// <summary>Multiplier, 0.25 to 3.</summary>
+    public double FallSpeed { get; set; } = 1;
+    /// <summary>Seconds to reach full strength after switching on, 0 to 20.</summary>
+    public double RampSeconds { get; set; } = 4;
+    /// <summary>Percent, 1 (a few flakes) to 100 (blizzard).</summary>
+    public double Density { get; set; } = 35;
+    /// <summary>Multiplier, 0.5 to 2.5.</summary>
+    public double Size { get; set; } = 1;
+    /// <summary>-100 (hard left) to 100 (hard right).</summary>
+    public double Wind { get; set; } = 10;
+    /// <summary>Percent, 0 to 100.</summary>
+    public double Gust { get; set; } = 30;
+    public bool Accumulate { get; set; } = true;
+    public bool FairyLights { get; set; }
+
+    public void Sanitize()
+    {
+        if (!Enum.IsDefined(Weather)) Weather = Weather.Snow;
+        Opacity = Limits.Clamp(Opacity, 5, 100, 80);
+        FallSpeed = Limits.Clamp(FallSpeed, 0.25, 3, 1);
+        RampSeconds = Limits.Clamp(RampSeconds, 0, 20, 4);
+        Density = Limits.Clamp(Density, 1, 100, 35);
+        Size = Limits.Clamp(Size, 0.5, 2.5, 1);
+        Wind = Limits.Clamp(Wind, -100, 100, 10);
+        Gust = Limits.Clamp(Gust, 0, 100, 30);
+    }
+}
+
+public sealed record Preset
+{
+    public string Name { get; set; } = "";
+    public Scene Scene { get; set; } = new();
+
+    public static IReadOnlyList<Preset> BuiltIn { get; } =
+    [
+        new() { Name = "Gentle Flurry", Scene = new() { Weather = Weather.Snow, Density = 28, FallSpeed = 0.7, Opacity = 80, Wind = 8, Gust = 25, RampSeconds = 6 } },
+        new() { Name = "Midnight Rain", Scene = new() { Weather = Weather.Rain, Density = 45, Opacity = 55, Wind = -22, Gust = 20, RampSeconds = 4 } },
+        new() { Name = "Sakura Desk", Scene = new() { Weather = Weather.Sakura, Density = 40, FallSpeed = 0.8, Opacity = 90, Wind = 25, Gust = 40, RampSeconds = 5 } },
+        new() { Name = "Amber Afternoon", Scene = new() { Weather = Weather.Autumn, Density = 35, FallSpeed = 0.9, Opacity = 92, Size = 1.1, Wind = -18, Gust = 45, RampSeconds = 5 } },
+        new() { Name = "Firefly Dusk", Scene = new() { Weather = Weather.Fireflies, Density = 40, FallSpeed = 0.8, Opacity = 90, Wind = 0, Gust = 15, RampSeconds = 6, Accumulate = false } },
+        new() { Name = "Festive Blizzard", Scene = new() { Weather = Weather.Snow, Density = 92, FallSpeed = 1.7, Opacity = 90, Size = 1.1, Wind = 60, Gust = 70, RampSeconds = 8, FairyLights = true } },
+    ];
+}
+
+public sealed record Companion
+{
+    public bool Visible { get; set; } = true;
+    public CompanionKind Kind { get; set; } = CompanionKind.Cat;
+    /// <summary>0 (left end of the taskbar) to 1 (right end).</summary>
+    public double Position { get; set; } = 0.82;
+}
+
+public sealed record Sound
+{
+    public bool Muted { get; set; } = true;
+    public double Volume { get; set; } = 40;
+    public double Rain { get; set; } = 60;
+    public double Fire { get; set; } = 35;
+    public double Wind { get; set; } = 20;
+
+    [JsonIgnore] public bool Audible => !Muted && Volume > 0 && (Rain > 0 || Fire > 0 || Wind > 0);
+}
+
+public sealed record CozyConfig
+{
+    public const int CurrentVersion = 2;
+
+    public int Version { get; set; } = CurrentVersion;
+    public bool Enabled { get; set; } = true;
+    public Scene Scene { get; set; } = new();
+    public FrameMode FrameMode { get; set; } = FrameMode.Balanced;
+    public bool AllMonitors { get; set; }
+    public bool PauseOnFullscreen { get; set; } = true;
+    public bool PauseOnBatterySaver { get; set; } = true;
+    /// <summary>Pause below this charge while unplugged. 0 turns the rule off.</summary>
+    public int BatteryThreshold { get; set; } = 20;
+    public Companion Companion { get; set; } = new();
+    public Sound Sound { get; set; } = new();
+    public string Hotkey { get; set; } = Core.Hotkey.Default;
+    public bool StartWithWindows { get; set; }
+    public Theme Theme { get; set; } = Theme.WarmEspresso;
+    public List<Preset> CustomPresets { get; set; } = [];
+
+    [JsonIgnore]
+    public int TargetFps => FrameMode switch { FrameMode.Eco => 24, FrameMode.Smooth => 60, _ => 30 };
+
+    /// <summary>Repairs missing or out-of-range values, so a hand-edited file can never break the engine.</summary>
+    public CozyConfig Sanitize()
+    {
+        Version = CurrentVersion;
+        Scene ??= new();
+        Scene.Sanitize();
+        Companion ??= new();
+        if (!Enum.IsDefined(Companion.Kind)) Companion.Kind = CompanionKind.Cat;
+        Companion.Position = Limits.Clamp(Companion.Position, 0, 1, 0.82);
+        Sound ??= new();
+        Sound.Volume = Limits.Clamp(Sound.Volume, 0, 100, 40);
+        Sound.Rain = Limits.Clamp(Sound.Rain, 0, 100, 60);
+        Sound.Fire = Limits.Clamp(Sound.Fire, 0, 100, 35);
+        Sound.Wind = Limits.Clamp(Sound.Wind, 0, 100, 20);
+        if (!Enum.IsDefined(FrameMode)) FrameMode = FrameMode.Balanced;
+        if (!Enum.IsDefined(Theme)) Theme = Theme.WarmEspresso;
+        BatteryThreshold = Math.Clamp(BatteryThreshold, 0, 100);
+        if (!Core.Hotkey.TryParse(Hotkey, out _)) Hotkey = Core.Hotkey.Default;
+        CustomPresets ??= [];
+        CustomPresets.RemoveAll(p => p is null || string.IsNullOrWhiteSpace(p.Name) || p.Scene is null);
+        foreach (var p in CustomPresets) p.Scene.Sanitize();
+        return this;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, CozyJson.Default.CozyConfig);
+
+    /// <summary>Parses any known schema version. Throws <see cref="JsonException"/> on malformed input.</summary>
+    public static CozyConfig FromJson(string json)
+    {
+        var root = JsonNode.Parse(json) as JsonObject ?? throw new JsonException("Config root must be an object.");
+        ConfigMigrations.Apply(root);
+        return (root.Deserialize(CozyJson.Default.CozyConfig) ?? new()).Sanitize();
+    }
+}
+
+public static class ConfigMigrations
+{
+    static readonly string[] MovedToScene = ["weather", "fallSpeed", "rampSeconds", "size", "wind", "gust", "accumulate", "fairyLights"];
+
+    /// <summary>Upgrades a raw config document in place, one schema version at a time.</summary>
+    public static void Apply(JsonObject root)
+    {
+        // Files written before the "version" field existed are v1.
+        int version = root["version"] is JsonValue v && v.TryGetValue(out int n) ? n : 1;
+        if (version < 2) V1ToV2(root);
+        root["version"] = CozyConfig.CurrentVersion;
+    }
+
+    // v1 was the flat pre-release layout: look settings at the root, "particleCount"
+    // as an absolute number, opacity as a 0..1 fraction, and a raw "fps" number.
+    static void V1ToV2(JsonObject root)
+    {
+        if (root["scene"] is not JsonObject)
+        {
+            var scene = new JsonObject();
+            foreach (var key in MovedToScene)
+                if (root[key] is { } value) scene[key] = value.DeepClone();
+            if (Number(root["opacity"]) is { } opacity) scene["opacity"] = opacity <= 1 ? opacity * 100 : opacity;
+            if (Number(root["particleCount"]) is { } count) scene["density"] = Math.Clamp(count / 10, 1, 100);
+            root["scene"] = scene;
+        }
+        if (Number(root["fps"]) is { } fps && root["frameMode"] is null)
+            root["frameMode"] = fps <= 24 ? "Eco" : fps >= 60 ? "Smooth" : "Balanced";
+        foreach (var key in MovedToScene) root.Remove(key);
+        root.Remove("opacity");
+        root.Remove("particleCount");
+        root.Remove("fps");
+    }
+
+    static double? Number(JsonNode? node) => node is JsonValue v && v.TryGetValue(out double d) ? d : null;
+}
+
+static class Limits
+{
+    public static double Clamp(double v, double min, double max, double fallback) =>
+        double.IsFinite(v) ? Math.Clamp(v, min, max) : fallback;
+}
+
+/// <summary>What the engine reports to an open control window, about once a second.</summary>
+public sealed record EngineStatus
+{
+    public CozyConfig Config { get; set; } = new();
+    public double Fps { get; set; }
+    public double RamMb { get; set; }
+    public double CpuPercent { get; set; }
+    public int Particles { get; set; }
+    public string State { get; set; } = "";
+    public bool HotkeyOk { get; set; } = true;
+}
+
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    UseStringEnumConverter = true, AllowTrailingCommas = true, ReadCommentHandling = JsonCommentHandling.Skip)]
+[JsonSerializable(typeof(CozyConfig))]
+[JsonSerializable(typeof(Preset))]
+[JsonSerializable(typeof(EngineStatus))]
+public partial class CozyJson : JsonSerializerContext;

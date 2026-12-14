@@ -1,0 +1,308 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CozyDesk.Core;
+using SharpGen.Runtime;
+using Vortice;
+using Vortice.Direct2D1;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+using static CozyDesk.Engine.Native;
+using PixelFormat = Vortice.DCommon.PixelFormat;
+using RectI = CozyDesk.Core.RectI;
+using Sprite = CozyDesk.Core.Sprite;
+
+namespace CozyDesk.Engine;
+
+/// <summary>GPU objects and scratch arrays shared by every monitor's overlay.</summary>
+sealed class Graphics : IDisposable
+{
+    readonly ID3D11Device _d3d;
+    readonly ID2D1Factory1 _factory;
+    readonly ID2D1Device _d2d;
+
+    public IDXGIDevice DxgiDevice { get; }
+    public IDXGIFactory2 DxgiFactory { get; }
+    public IDCompositionDevice Composition { get; }
+    public ID2D1DeviceContext3 Context { get; }
+    public ID2D1SpriteBatch Batch { get; }
+    public ID2D1SolidColorBrush WireBrush { get; }
+    public SpriteAtlas Atlas { get; private set; } = null!;
+
+    // Grown when a monitor is added, never while animating.
+    public RawRectF[] Targets = [];
+    public RawRect[] Sources = [];
+    public Color4[] Colours = [];
+    public Matrix3x2[] Transforms = [];
+
+    public Graphics()
+    {
+        DxgiFactory = DXGI.CreateDXGIFactory1<IDXGIFactory2>();
+        // On laptops with two GPUs, stay on the integrated one so the discrete GPU can sleep.
+        IDXGIAdapter? adapter = null;
+        using (var factory6 = DxgiFactory.QueryInterfaceOrNull<IDXGIFactory6>())
+            factory6?.EnumAdapterByGpuPreference(0, GpuPreference.MinimumPower, out adapter);
+        ID3D11Device? device;
+        var result = D3D11.D3D11CreateDevice(adapter, adapter is null ? DriverType.Hardware : DriverType.Unknown,
+            DeviceCreationFlags.BgraSupport, null!, out device);
+        if (result.Failure) // no usable GPU: the software rasterizer still works
+            D3D11.D3D11CreateDevice(null, DriverType.Warp, DeviceCreationFlags.BgraSupport, null!, out device).CheckError();
+        adapter?.Dispose();
+
+        _d3d = device!;
+        DxgiDevice = _d3d.QueryInterface<IDXGIDevice>();
+        _factory = D2D1.D2D1CreateFactory<ID2D1Factory1>(FactoryType.SingleThreaded, DebugLevel.None);
+        _d2d = _factory.CreateDevice(DxgiDevice);
+        using var dc = _d2d.CreateDeviceContext(DeviceContextOptions.None);
+        Context = dc.QueryInterface<ID2D1DeviceContext3>();
+        Batch = Context.CreateSpriteBatch();
+        WireBrush = Context.CreateSolidColorBrush(new Color4(0.16f, 0.22f, 0.17f, 1), null);
+        DComp.DCompositionCreateDevice(DxgiDevice, out IDCompositionDevice? composition).CheckError();
+        Composition = composition!;
+    }
+
+    public void EnsureAtlas(float scale)
+    {
+        scale = MathF.Round(Math.Clamp(scale, 0.5f, 6) * 4) / 4;
+        if (Atlas?.Scale == scale) return;
+        Atlas?.Dispose();
+        Atlas = new(_factory, Context, scale);
+    }
+
+    public ID2D1PathGeometry1 NewGeometry() => _factory.CreatePathGeometry();
+
+    public void EnsureCapacity(int sprites)
+    {
+        if (Targets.Length >= sprites) return;
+        Targets = new RawRectF[sprites];
+        Sources = new RawRect[sprites];
+        Colours = new Color4[sprites];
+        Transforms = new Matrix3x2[sprites];
+    }
+
+    public void Dispose()
+    {
+        Atlas?.Dispose();
+        WireBrush.Dispose();
+        Batch.Dispose();
+        Context.Dispose();
+        _d2d.Dispose();
+        _factory.Dispose();
+        Composition.Dispose();
+        DxgiDevice.Dispose();
+        DxgiFactory.Dispose();
+        _d3d.Dispose();
+    }
+}
+
+/// <summary>One click-through window and swap chain covering one monitor.</summary>
+sealed unsafe class Overlay : IDisposable
+{
+    const string ClassNameText = "CozyDesk.Overlay";
+    const float BulbSpacing = 58;
+
+    static readonly Vector3[] Tints =
+    [
+        new(1, 0.86f, 0.91f), new(1, 0.95f, 0.97f), new(0.99f, 0.76f, 0.85f),                            // sakura
+        new(0.97f, 0.65f, 0.16f), new(0.78f, 0.33f, 0.13f), new(0.95f, 0.79f, 0.28f), new(0.74f, 0.21f, 0.15f), // autumn
+    ];
+    static readonly Vector3[] BulbColours =
+        [new(1, 0.78f, 0.35f), new(1, 0.42f, 0.36f), new(0.45f, 0.85f, 0.5f), new(0.45f, 0.7f, 1), new(1, 0.55f, 0.8f)];
+
+    readonly Graphics _g;
+    readonly nint _hwnd;
+    readonly IDXGISwapChain1 _swapChain;
+    readonly ID2D1Bitmap1 _target;
+    readonly IDCompositionTarget _compositionTarget;
+    readonly IDCompositionVisual _visual;
+    readonly ID2D1PathGeometry1 _wire;
+    readonly int _bulbs;
+    readonly float _bulbStep;
+    int _count;
+    float _time;
+
+    public RectI Bounds { get; }
+    public float Scale { get; }
+    public ParticleField Field { get; }
+    public bool Visible { get; private set; }
+
+    public Overlay(Graphics g, RectI bounds, float scale, ParticleField field)
+    {
+        (_g, Bounds, Scale, Field) = (g, bounds, scale, field);
+        _hwnd = CreateWindowExW(WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+            ClassNameText, "CozyDesk overlay", WS_POPUP, bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0, 0, GetModuleHandleW(0), 0);
+        if (_hwnd == 0) throw new InvalidOperationException("Could not create the overlay window, error " + Marshal.GetLastPInvokeError());
+        SetLayeredWindowAttributes(_hwnd, 0, 255, 2);
+
+        _swapChain = g.DxgiFactory.CreateSwapChainForComposition(g.DxgiDevice, new SwapChainDescription1(
+            (uint)bounds.Width, (uint)bounds.Height, Format.B8G8R8A8_UNorm, false, Usage.RenderTargetOutput, 2,
+            Scaling.Stretch, SwapEffect.FlipSequential, AlphaMode.Premultiplied, SwapChainFlags.None), null);
+        using (var surface = _swapChain.GetBuffer<IDXGISurface>(0))
+            _target = g.Context.CreateBitmapFromDxgiSurface(surface, new BitmapProperties1(
+                new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.Target | BitmapOptions.CannotDraw));
+
+        g.Composition.CreateTargetForHwnd(_hwnd, true, out _compositionTarget).CheckError();
+        _visual = g.Composition.CreateVisual();
+        _visual.SetContent(_swapChain).CheckError();
+        _compositionTarget.SetRoot(_visual).CheckError();
+        g.Composition.Commit().CheckError();
+
+        _bulbs = Math.Max(2, (int)(bounds.Width / (BulbSpacing * scale)));
+        _bulbStep = bounds.Width / (float)_bulbs;
+        _wire = g.NewGeometry();
+        using (var sink = _wire.Open())
+        {
+            sink.BeginFigure(new(0, 0), FigureBegin.Hollow);
+            for (int i = 0; i < _bulbs; i++)
+            {
+                float x = i * _bulbStep, sag = Sag(i);
+                sink.AddBezier(new BezierSegment(new(x + _bulbStep * 0.25f, sag), new(x + _bulbStep * 0.75f, sag), new(x + _bulbStep, 0)));
+            }
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+        }
+        g.EnsureCapacity(ParticleField.Capacity + (int)(bounds.Width / ParticleField.PileColumnWidth) + 2 + _bulbs * 2);
+    }
+
+    public static void RegisterWindowClass() => RegisterClass(ClassNameText, &WndProc);
+
+    [UnmanagedCallersOnly]
+    static nint WndProc(nint h, uint m, nint w, nint l) => m == WM_NCHITTEST ? -1 /* HTTRANSPARENT */ : DefWindowProcW(h, m, w, l);
+
+    float Sag(int i) => (13 + 7 * (i * 37 % 5) / 4f) * Scale;
+
+    public void Show(bool visible)
+    {
+        if (visible == Visible) return;
+        Visible = visible;
+        ShowWindow(_hwnd, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (visible) SetWindowPos(_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    /// <summary>Draws the current state. Returns false if the GPU device was lost and must be rebuilt.</summary>
+    public bool Render(Scene scene, float intensity, float dt)
+    {
+        _time += dt;
+        _count = 0;
+        float opacity = (float)scene.Opacity / 100, fade = Math.Min(1, intensity * 2.5f);
+        if (Field.HasPile) AddPile(opacity * fade);
+        foreach (ref readonly var p in Field.Particles) AddParticle(in p, opacity * fade);
+        int beforeLights = _count;
+        if (scene.FairyLights) AddLights(opacity * fade);
+
+        var dc = _g.Context;
+        dc.Target = _target;
+        dc.BeginDraw();
+        dc.Transform = Matrix3x2.Identity;
+        dc.Clear(new Color4(0, 0, 0, 0));
+        if (_count > beforeLights)
+        {
+            dc.AntialiasMode = AntialiasMode.PerPrimitive;
+            _g.WireBrush.Opacity = 0.75f * opacity * fade;
+            dc.DrawGeometry(_wire, _g.WireBrush, 1.6f * Scale, null);
+        }
+        if (_count > 0)
+        {
+            dc.AntialiasMode = AntialiasMode.Aliased; // required by sprite batches; edges are soft in the atlas
+            _g.Batch.Clear();
+            _g.Batch.AddSprites((uint)_count, _g.Targets, _g.Sources, _g.Colours, _g.Transforms,
+                (uint)sizeof(RawRectF), (uint)sizeof(RawRect), (uint)sizeof(Color4), (uint)sizeof(Matrix3x2));
+            dc.DrawSpriteBatch(_g.Batch, 0, (uint)_count, _g.Atlas.Bitmap, Vortice.Direct2D1.BitmapInterpolationMode.Linear, SpriteOptions.ClampToSourceRectangle);
+        }
+        var drawn = dc.EndDraw();
+        dc.Target = null;
+        return drawn.Success && _swapChain.Present(0, PresentFlags.None).Success;
+    }
+
+    void Add(int cell, float w, float h, in Vector3 tint, float alpha, in Matrix3x2 transform)
+    {
+        int i = _count++;
+        _g.Targets[i] = new(-w / 2, -h / 2, w / 2, h / 2);
+        _g.Sources[i] = _g.Atlas[cell];
+        _g.Colours[i] = new(tint.X, tint.Y, tint.Z, alpha); // straight alpha; Direct2D premultiplies it
+        _g.Transforms[i] = transform;
+    }
+
+    void AddParticle(in Particle p, float opacity)
+    {
+        float alpha = p.Alpha * opacity * (0.6f + 0.4f * p.Depth), w = p.Size, h = p.Size;
+        if (alpha < 0.004f) return;
+        Matrix3x2 m;
+        var tint = Vector3.One;
+        switch (p.Sprite)
+        {
+            case Sprite.SnowSoft:
+                m = Matrix3x2.CreateTranslation(p.X, p.Y);
+                break;
+            case Sprite.Rain:
+                w = Math.Max(2.4f * Scale, p.Size * 0.1f);
+                m = Rotated(p.Rotation, 1, 1, p.X, p.Y - h / 2);
+                break;
+            case Sprite.Splash:
+                float grow = 0.35f + 0.65f * p.Age / p.Life;
+                w *= grow;
+                h = w * 0.5f;
+                m = Matrix3x2.CreateTranslation(p.X, p.Y - h / 2);
+                break;
+            case Sprite.Firefly:
+                float pulse = 0.5f + 0.5f * MathF.Sin(p.Phase);
+                alpha *= 0.12f + 0.88f * pulse;
+                m = Matrix3x2.CreateTranslation(p.X, p.Y);
+                break;
+            case Sprite.Petal or Sprite.PetalSplit or Sprite.Maple or Sprite.Oak:
+                tint = Tints[p.Tint];
+                // Narrowing as it turns reads as tumbling in 3D; once landed it lies flat instead.
+                m = p.Motion == Motion.Settled
+                    ? Rotated(p.Rotation, 1, 1, 0, 0) * Matrix3x2.CreateScale(1, 0.5f) * Matrix3x2.CreateTranslation(p.X, p.Y)
+                    : Rotated(p.Rotation, 0.35f + 0.65f * MathF.Abs(MathF.Cos(p.Phase)), 1, p.X, p.Y);
+                break;
+            default:
+                m = Rotated(p.Rotation, 1, 1, p.X, p.Y);
+                break;
+        }
+        Add((int)p.Sprite, w, h, tint, alpha, m);
+    }
+
+    static Matrix3x2 Rotated(float angle, float sx, float sy, float x, float y)
+    {
+        var (sin, cos) = MathF.SinCos(angle);
+        return new(cos * sx, sin * sx, -sin * sy, cos * sy, x, y);
+    }
+
+    void AddPile(float opacity)
+    {
+        var pile = Field.Pile;
+        for (int i = 0; i < pile.Length; i++)
+        {
+            float h = pile[i];
+            if (h < 0.3f) continue;
+            Add(SpriteAtlas.Pile, ParticleField.PileColumnWidth, h, Vector3.One, opacity * Math.Min(1, h / 2),
+                Matrix3x2.CreateTranslation((i + 0.5f) * ParticleField.PileColumnWidth, Field.Ground - h / 2));
+        }
+    }
+
+    void AddLights(float opacity)
+    {
+        for (int i = 0; i < _bulbs; i++)
+        {
+            float x = (i + 0.5f) * _bulbStep, y = Sag(i) * 0.75f;
+            float glow = 0.5f + 0.5f * MathF.Sin(_time * (0.7f + i * 13 % 7 * 0.13f) + i * 2.4f);
+            var tint = BulbColours[i % BulbColours.Length];
+            Add(SpriteAtlas.Glow, 46 * Scale, 46 * Scale, tint, opacity * (0.25f + 0.75f * glow), Matrix3x2.CreateTranslation(x, y + 8 * Scale));
+            Add(SpriteAtlas.Bulb, 13 * Scale, 13 * Scale, tint * (0.6f + 0.4f * glow), opacity, Matrix3x2.CreateTranslation(x, y + 6 * Scale));
+        }
+    }
+
+    public void Dispose()
+    {
+        ShowWindow(_hwnd, SW_HIDE);
+        _wire.Dispose();
+        _visual.Dispose();
+        _compositionTarget.Dispose();
+        _target.Dispose();
+        _swapChain.Dispose();
+        DestroyWindow(_hwnd);
+    }
+}

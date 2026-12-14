@@ -1,0 +1,120 @@
+using System.Runtime.InteropServices;
+using CozyDesk.Core;
+using static CozyDesk.Engine.Native;
+
+namespace CozyDesk.Engine;
+
+sealed unsafe class TrayIcon : IDisposable
+{
+    public const uint CallbackMessage = WM_APP + 2;
+    readonly nint _hwnd, _on, _off;
+    bool _added;
+
+    public TrayIcon(nint hwnd)
+    {
+        _hwnd = hwnd;
+        int size = GetSystemMetrics(49 /* SM_CXSMICON */);
+        _on = LoadIcon("cozy.ico", size);
+        _off = LoadIcon("cozy-off.ico", size);
+    }
+
+    public void Update(bool enabled, string tip)
+    {
+        NOTIFYICONDATA d = Data();
+        d.Flags = 1 | 2 | 4 | 0x80; // message, icon, tip, show tip
+        d.CallbackMessage = CallbackMessage;
+        d.Icon = enabled ? _on : _off;
+        Copy(tip, d.Tip, 128);
+        if (_added && Shell_NotifyIconW(1 /* NIM_MODIFY */, &d)) return;
+        _added = Shell_NotifyIconW(0 /* NIM_ADD */, &d);
+        d.Version = 4;
+        Shell_NotifyIconW(4 /* NIM_SETVERSION */, &d);
+    }
+
+    /// <summary>Explorer restarted and forgot every icon.</summary>
+    public void Forget() => _added = false;
+
+    public void Notify(string title, string text)
+    {
+        NOTIFYICONDATA d = Data();
+        d.Flags = 0x10;
+        d.InfoFlags = 2; // warning
+        Copy(title, d.InfoTitle, 64);
+        Copy(text, d.Info, 256);
+        Shell_NotifyIconW(1, &d);
+    }
+
+    NOTIFYICONDATA Data() => new() { Size = (uint)sizeof(NOTIFYICONDATA), Hwnd = _hwnd, Id = 1 };
+
+    static void Copy(string text, char* target, int capacity)
+    {
+        int n = Math.Min(text.Length, capacity - 1);
+        text.AsSpan(0, n).CopyTo(new Span<char>(target, capacity));
+        target[n] = '\0';
+    }
+
+    /// <summary>Picks the closest image in an .ico resource that is at least the wanted size.</summary>
+    static nint LoadIcon(string resource, int size)
+    {
+        using var stream = typeof(TrayIcon).Assembly.GetManifestResourceStream(resource)!;
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        int count = BitConverter.ToUInt16(bytes, 4), best = 0;
+        for (int i = 0; i < count; i++)
+        {
+            best = i;
+            int width = bytes[6 + i * 16]; // 0 means 256
+            if (width == 0 || width >= size) break;
+        }
+        uint length = BitConverter.ToUInt32(bytes, 6 + best * 16 + 8);
+        int offset = BitConverter.ToInt32(bytes, 6 + best * 16 + 12);
+        fixed (byte* p = bytes) return CreateIconFromResourceEx(p + offset, length, 1, 0x30000, size, size, 0);
+    }
+
+    const int IdToggle = 1, IdOpen = 2, IdCompanion = 3, IdMute = 4, IdQuit = 5, IdPreset = 100;
+
+    /// <summary>Shows the menu at the cursor and applies the choice to <paramref name="config"/>.</summary>
+    public MenuResult ShowMenu(CozyConfig config)
+    {
+        nint menu = CreatePopupMenu(), presets = CreatePopupMenu();
+        var all = Preset.BuiltIn.Concat(config.CustomPresets).ToList();
+        for (int i = 0; i < all.Count; i++)
+            AppendMenuW(presets, all[i].Scene == config.Scene ? 8u : 0, IdPreset + i, all[i].Name.Replace("&", "&&"));
+        AppendMenuW(menu, config.Enabled ? 8u : 0, IdToggle, "Cozy weather\t" + config.Hotkey);
+        AppendMenuW(menu, 0x10 /* MF_POPUP */, presets, "Presets");
+        AppendMenuW(menu, 0x800, 0, null);
+        AppendMenuW(menu, config.Companion.Visible ? 8u : 0, IdCompanion, "Desk companion");
+        AppendMenuW(menu, config.Sound.Muted ? 0 : 8u, IdMute, "Ambient sound");
+        AppendMenuW(menu, 0x800, 0, null);
+        AppendMenuW(menu, 0, IdOpen, "Open CozyDesk…");
+        AppendMenuW(menu, 0, IdQuit, "Quit");
+
+        POINT p;
+        GetCursorPos(&p);
+        SetForegroundWindow(_hwnd); // otherwise the menu would not close when clicking elsewhere
+        int id = TrackPopupMenuEx(menu, 0x100 | 0x80 | 2 /* RETURNCMD | NONOTIFY | RIGHTBUTTON */, p.X, p.Y, _hwnd, 0);
+        DestroyMenu(menu);
+
+        switch (id)
+        {
+            case IdToggle: config.Enabled = !config.Enabled; return MenuResult.Changed;
+            case IdCompanion: config.Companion.Visible = !config.Companion.Visible; return MenuResult.Changed;
+            case IdMute: config.Sound.Muted = !config.Sound.Muted; return MenuResult.Changed;
+            case IdOpen: return MenuResult.Open;
+            case IdQuit: return MenuResult.Quit;
+            case >= IdPreset:
+                config.Scene = all[id - IdPreset].Scene with { };
+                config.Enabled = true;
+                return MenuResult.Changed;
+            default: return MenuResult.None;
+        }
+    }
+
+    public void Dispose()
+    {
+        NOTIFYICONDATA d = Data();
+        Shell_NotifyIconW(2 /* NIM_DELETE */, &d);
+    }
+}
+
+enum MenuResult { None, Changed, Open, Quit }
