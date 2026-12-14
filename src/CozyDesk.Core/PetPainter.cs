@@ -12,6 +12,12 @@ public readonly record struct PetLook(CompanionKind Kind, Pose Pose, Weather Wea
     /// <summary>Counts steps while moving.</summary>
     public float Stride { get; init; }
     public Prop Prop { get; init; }
+    /// <summary>Tucked in under a blanket.</summary>
+    public bool Blanket { get; init; }
+    /// <summary>Carrying a postcard.</summary>
+    public bool Postcard { get; init; }
+    /// <summary>Speech bubbles are on, so the floating heart is left to them.</summary>
+    public bool NoHeart { get; init; }
     /// <summary>Minutes to show overhead, or 0 for none.</summary>
     public int Minutes { get; init; }
 }
@@ -207,10 +213,10 @@ public static class PetPainter
             bool blink = asleep || look.EyesShut || look.Clock % 31 < 1;
             if (detailed) DetailedWalk.Gecko(pixels, width, height, 0, blink, look.Clock);
             else Stamp(pixels, Gecko[0], look.Kind, blink);
-            if (look.Clock - look.PettedAt is >= 0 and < 10) Heart(pixels, width, height, look.Clock - look.PettedAt);
+            if (!look.NoHeart && look.Clock - look.PettedAt is >= 0 and < 10) Heart(pixels, width, height, look.Clock - look.PettedAt);
         }
-        else if (detailed) DetailedArt.Compose(pixels, width, height, look.Kind, weather, look.Clock, look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep);
-        else CompanionArt.Compose(pixels, look.Kind, weather, (int)look.Clock, (int)look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep);
+        else if (detailed) DetailedArt.Compose(pixels, width, height, look.Kind, weather, look.Clock, look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep, !look.NoHeart);
+        else CompanionArt.Compose(pixels, look.Kind, weather, (int)look.Clock, (int)look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep, !look.NoHeart);
 
         if (moving && look.Kind is (CompanionKind.Capybara or CompanionKind.Owl)) Waddle(pixels, scratch, width, height, look.Pose == Pose.Leap ? 1 : MathF.Sin(look.Stride * 7));
         Extras(pixels, width, height, look, false);
@@ -220,6 +226,8 @@ public static class PetPainter
     public static void Extras(Span<uint> pixels, int width, int height, in PetLook look, bool heart)
     {
         if (look.Prop != Prop.None && look.Pose is (Pose.Sit or Pose.Sleep) && width >= 12) Work(pixels, width, height, look);
+        if (look.Blanket) TuckIn(pixels, width, height, look.Kind);
+        if (look.Postcard) Card(pixels, width, height);
         if (heart) Heart(pixels, width, height, look.Clock - look.PettedAt);
         if (look.Minutes > 0) Number(pixels, width, height, look.Minutes);
     }
@@ -268,7 +276,7 @@ public static class PetPainter
         float scale = width / (float)Width, since = look.Clock - look.PettedAt;
         if (look.Pose == Pose.Sleep || look.EyesShut) CloseEyes(pixels, width, height);
         if (look.Pose == Pose.Sleep) Zs(pixels, width, height, scale, look.Clock);
-        if (since is >= 0 and < 10) Heart(pixels, width, height, since);
+        if (!look.NoHeart && since is >= 0 and < 10) Heart(pixels, width, height, since);
     }
 
     /// <summary>Paints over the squirrel's one dark eye.</summary>
@@ -319,6 +327,43 @@ public static class PetPainter
                 };
                 if (c != 0 && top + y < height) px[(top + y) * width + left + x] = c;
             }
+    }
+
+    /// <summary>The color of every Z, which floats above the blanket rather than lying under it.</summary>
+    const uint Snore = 0xFFB9C7E8;
+
+    /// <summary>Lays a checked blanket over the body, following its outline, with the head left out.</summary>
+    static void TuckIn(Span<uint> px, int width, int height, CompanionKind kind)
+    {
+        // Most of them curl up with the head on the left. The upright ones are covered from the chest down.
+        bool upright = kind is CompanionKind.Owl or CompanionKind.Frog or CompanionKind.Mug;
+        float unit = width / (float)Width;
+        for (int x = (int)((upright ? 0 : 8.2f) * unit); x < width; x++)
+        {
+            int first = -1;
+            for (int y = 0; y < height; y++) if (px[y * width + x] >> 24 == 255 && px[y * width + x] != Snore) { first = y; break; }
+            if (first < 0) continue;
+            int top = upright ? Math.Max(first, (int)(height * 0.66f)) : first;
+            for (int y = top; y < height; y++)
+            {
+                if (px[y * width + x] >> 24 != 255 || px[y * width + x] == Snore) continue;
+                int cx = (int)(x / unit), cy = (int)((y - top) / unit);
+                bool hem = y - top < unit, stripe = cx % 4 == 0 || cy % 4 == 2;
+                px[y * width + x] = hem ? 0xFFFFF6E9 : y >= height - unit ? 0xFF3B2A2E : stripe ? 0xFFF2C98A : (cx / 4 + cy / 4) % 2 == 0 ? 0xFFC75B4E : 0xFFB04A44;
+            }
+        }
+    }
+
+    static readonly string[] PostcardRows = ["KKKKKK", "KWWWRK", "KSSWWK", "KWWWWK", "KKKKKK"];
+
+    static void Card(Span<uint> px, int width, int height)
+    {
+        float cell = Math.Max(1, width / (float)Width);
+        int w = (int)(6 * cell), h = (int)(5 * cell), top = (int)(height * 0.8f) - h / 2;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                if (top + y < height)
+                    px[(top + y) * width + x] = PostcardRows[(int)(y / cell)][(int)(x / cell)] switch { 'K' => 0xFF3B2A2E, 'W' => 0xFFFFF9F0, 'R' => 0xFFE8546A, _ => 0xFF9DB4D6 };
     }
 
     static readonly ushort[] Digits = [0b111101101101111, 0b010110010010111, 0b111001111100111, 0b111001111001111, 0b101101111001001, 0b111100111001111, 0b111100111101111, 0b111001010010010, 0b111101111101111, 0b111101111001111];

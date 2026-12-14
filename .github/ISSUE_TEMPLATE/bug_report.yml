@@ -28,6 +28,7 @@ body:
         - Snow landing on windows
         - Companions and visitors
         - Focus timer
+        - Cozy window (linking with a friend)
         - Custom packs
         - Sound
         - Settings window
@@ -41,7 +42,7 @@ body:
     attributes:
       label: CozyDesk version
       description: Shown in the settings window under System.
-      placeholder: 1.6.0
+      placeholder: 2.0.0
     validations:
       required: true
   - type: input

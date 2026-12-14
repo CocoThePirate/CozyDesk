@@ -101,6 +101,9 @@ public partial class ControlWindow : Window
         if (changed && !_push.IsEnabled) Refresh();
         StateText.Text = running && s.Local.Length > 0 ? s.Local : running ? $"{s.Particles:N0} particles drifting by" : s.State == "Off" ? $"Off. Press {s.Config.Hotkey} to switch on" : s.State;
         _focusText.Text = s.Focus.Length > 0 ? s.Focus : "Your companions get out a book or a laptop and keep you company";
+        _linkText.Text = s.Link;
+        _visitButton.IsEnabled = _gustButton.IsEnabled = s.Friends > 0;
+        _playButton.Content = s.Play ? "Stop play mode" : "Start play mode";
         Dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "Good" : "Muted");
         Badge.Text = string.Create(CultureInfo.CurrentCulture, $"{s.Fps:0} FPS  ·  {s.RamMb:0} MB RAM  ·  {s.CpuPercent:0.0}% CPU");
         // Don't fight the user: their unsent or in-progress edits win.
@@ -177,22 +180,33 @@ public partial class ControlWindow : Window
         Toggle(touches, "Frosted corners", "Ice creeps in when snow reaches Blizzard", () => _config.FrostedCorners, v => _config.FrostedCorners = v);
         Toggle(touches, "Fairy lights", "Strung along the top of the screen", () => _config.Scene.FairyLights, v => _config.Scene.FairyLights = v);
 
-        var pet = Card(ExtrasPage);
+        var pet = Card(PetsPage);
         Toggle(pet, "Desk companions", "Pick up to three for the taskbar, and any flyers you like", () => _config.Companion.Visible, v => _config.Companion.Visible = v);
         _petGrid = new UniformGrid { Columns = 5, Margin = new(-4, 8, -4, 2) };
         pet.Children.Add(_petGrid);
         BuildPets();
         _refresh.Add(() => { foreach (var (tile, chosen) in _petTiles) tile.IsChecked = chosen(); });
+        _sizes = new StackPanel { Margin = new(0, 4, 0, 0) };
+        pet.Children.Add(_sizes);
+        _refresh.Add(BuildSizes);
         BuildArea(pet);
         var tips = Note("Drag to move, click to pet, right-click for a focus timer");
         tips.Margin = new(0, 4, 0, 4);
         pet.Children.Add(tips);
-        Slider(pet, "Size", 1, 4, 0.25, v => $"{v:0.##}×", () => _config.Companion.Size, v => _config.Companion.Size = v);
         Toggle(pet, "Extra detail when large", $"Redrawn with more pixels from {CompanionArt.DetailedFrom:0.#}× up", () => _config.Companion.Detailed, v => _config.Companion.Detailed = v);
         Toggle(pet, "Explore", "Stroll about, leap onto low windows and play together. The gecko takes the walls", () => _config.Companion.Roam, v => _config.Companion.Roam = v);
+        pet = Card(PetsPage);
+        Toggle(pet, "Follow the window I'm using", "Your first pet hops up onto it. Needs a window that isn't maximized", () => _config.Companion.Follow, v => _config.Companion.Follow = v);
+        Slider(pet, "Bedtime", 0, 30, 1, v => v == 0 ? "Never" : $"{v:0} min", () => _config.Companion.SleepyMinutes, v => _config.Companion.SleepyMinutes = (int)v);
+        pet.Children.Add(Note("They tuck in under blankets when you've been away this long, and stretch when you're back"));
+        Toggle(pet, "Speech bubbles", "Hearts, notes and snowflakes instead of words", () => _config.Companion.Emotes, v => _config.Companion.Emotes = v);
+        Toggle(pet, "Throw snowballs", "Hold Ctrl+Shift and drag from the taskbar's top edge. Cats, foxes and friends give chase", () => _config.Companion.Toss, v => _config.Companion.Toss = v);
+        _playButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Start play mode", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 6), ToolTip = "Throw without holding any keys" };
+        _playButton.Click += (_, _) => Tell(Ipc.Play);
+        pet.Children.Add(_playButton);
         Toggle(pet, "Idle antics", "Now and then a yawn, a stretch or a chase. The owl hoots at midnight if sound is on", () => _config.Companion.Antics, v => _config.Companion.Antics = v);
 
-        var focus = Card(ExtrasPage);
+        var focus = Card(PetsPage);
         focus.Children.Add(Label("Focus timer"));
         var left = Note("");
         focus.Children.Add(left);
@@ -208,6 +222,7 @@ public partial class ControlWindow : Window
         focus.Children.Add(timers);
         Toggle(focus, "Chime", "A few soft bells when it's time for a break", () => _config.FocusChime, v => _config.FocusChime = v);
 
+        BuildLink(Card(ExtrasPage));
         var visitors = Card(ExtrasPage);
         Toggle(visitors, "Seasonal visitors", "Animals that suit the weather fly over or wander past", () => _config.Visitors.Enabled, v => _config.Visitors.Enabled = v);
         Slider(visitors, "Their size", 0.5, 3, 0.1, v => $"{v:0.0}×", () => _config.Visitors.Size, v => _config.Visitors.Size = v);
@@ -240,7 +255,9 @@ public partial class ControlWindow : Window
             modes.Children.Add(segment);
         }
         performance.Children.Add(modes);
-        Toggle(performance, "Show on all monitors", "The companion stays on the chosen screen", () => _config.AllMonitors, v => _config.AllMonitors = v);
+        var calm = Card(SystemPage);
+        Toggle(calm, "Reading bubble", "Nothing drifts across the space around your mouse pointer", () => _config.ReadingBubble, v => _config.ReadingBubble = v);
+        Toggle(calm, "Hide from screen sharing", "Only you see CozyDesk. Meetings, recordings and screenshots show a plain desktop", () => _config.HideFromCapture, v => _config.HideFromCapture = v);
 
         var pause = Card(SystemPage);
         Toggle(pause, "Pause for fullscreen apps", "Games and films get the screen to themselves", () => _config.PauseOnFullscreen, v => _config.PauseOnFullscreen = v);
@@ -308,7 +325,160 @@ public partial class ControlWindow : Window
             map.Children.Add(tile);
         }
         _screenCard.Children.Add(map);
+        Toggle_(_screenCard, "Show on all monitors", "Companions stay on the chosen screen", _config.AllMonitors, v => { _config.AllMonitors = v; Refresh(); });
+
+        for (int i = 0; i < displays.Count; i++)
+        {
+            if (i == home) continue;
+            var d = displays[i];
+            var own = _config.Screens.Find(s => s.Monitor.Equals(d.Id, StringComparison.OrdinalIgnoreCase));
+            string now = own is null ? _config.AllMonitors ? "Same as main" : "Nothing" : !own.On ? "Nothing" : own.Scene is null ? "Same as main" : own.Name.Length > 0 ? own.Name : "Its own look";
+            var choose = new Button { Style = (Style)FindResource("PillButton"), Content = now + "  ▾" };
+            var menu = new ContextMenu { PlacementTarget = choose, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            Choice("Nothing", new() { Monitor = d.Id, On = false });
+            Choice("Same as main", new() { Monitor = d.Id });
+            menu.Items.Add(new Separator());
+            foreach (var preset in Preset.BuiltIn.Concat(_config.CustomPresets)) Choice(preset.Name, new() { Monitor = d.Id, Name = preset.Name, Scene = preset.Scene with { Particles = "" } });
+            choose.Click += (_, _) => menu.IsOpen = true;
+            Row(_screenCard, $"Screen {i + 1}", $"{d.Bounds.Width}×{d.Bounds.Height}", choose);
+            AutomationProperties.SetName(choose, $"Screen {i + 1}: {now}");
+
+            void Choice(string name, ScreenScene what)
+            {
+                var item = new MenuItem { Header = name.Replace("_", "__"), IsChecked = name == now };
+                item.Click += (_, _) =>
+                {
+                    _config.Screens.RemoveAll(s => s.Monitor.Equals(d.Id, StringComparison.OrdinalIgnoreCase));
+                    _config.Screens.Add(what);
+                    Edited();
+                    Refresh();
+                };
+                menu.Items.Add(item);
+            }
+        }
     }
+
+    /// <summary>A switch inside something that is rebuilt on every refresh, so it must not register itself.</summary>
+    void Toggle_(Panel parent, string label, string hint, bool on, Action<bool> set)
+    {
+        var box = new ToggleButton { Style = (Style)FindResource("Switch"), IsChecked = on };
+        OnUserCheck(box, set);
+        Row(parent, label, hint, box);
+    }
+
+    StackPanel _sizes = null!;
+    Button _playButton = null!;
+    string _sized = "";
+
+    /// <summary>One slider for each pet that is here, and one for the flyers together.</summary>
+    void BuildSizes()
+    {
+        string who = string.Join(',', _config.Companion.Pets.Select(p => p.Id)) + _config.Friends.Any;
+        if (who != _sized)
+        {
+            _sized = who;
+            _sizes.Children.Clear();
+            foreach (var spot in _config.Companion.Pets)
+            {
+                string id = spot.Id, name = Enum.TryParse<CompanionKind>(id, out var kind) ? NameOf(kind) : _packs.Find(p => p.PetId == id)?.Name ?? id[Pack.IdPrefix.Length..];
+                // Looked up each time, because the engine sends back a fresh copy of the settings.
+                AddSize(name + " size", () => _config.Companion.Pets.Find(p => p.Id == id)?.Size ?? 1, v => { if (_config.Companion.Pets.Find(p => p.Id == id) is { } pet) pet.Size = v; });
+            }
+            if (_config.Friends.Any) AddSize("Flyers' size", () => _config.Companion.Size, v => _config.Companion.Size = v);
+        }
+        foreach (var (slider, get) in _sizeSliders) slider.Value = get();
+    }
+
+    readonly List<(Slider, Func<double>)> _sizeSliders = [];
+
+    void AddSize(string label, Func<double> get, Action<double> set)
+    {
+        if (_sizes.Children.Count == 0) _sizeSliders.Clear();
+        int registered = _refresh.Count;
+        Slider(_sizes, label, 1, 4, 0.25, v => $"{v:0.##}×", get, set);
+        _refresh[registered]();
+        _later.Add(() => _refresh.RemoveRange(registered, 1)); // these come and go, so they are refreshed from here instead
+        var row = (Grid)_sizes.Children[^1];
+        _sizeSliders.Add((row.Children.OfType<Slider>().First(), get));
+    }
+
+    readonly List<Action> _later = [];
+
+    /// <summary>Visiting a friend on the same network.</summary>
+    void BuildLink(StackPanel card)
+    {
+        Toggle(card, "Cozy window", "Link with a friend's CozyDesk: pets visit, and you can send each other a gust", () => _config.Link.Enabled, v =>
+        {
+            _config.Link.Enabled = v;
+            if (v && _config.Link.Room.Length == 0) _config.Link.Room = LinkSeal.NewRoom();
+            Refresh();
+        });
+        var details = new StackPanel();
+        card.Children.Add(details);
+        _linkText = Note("");
+        _linkText.Margin = new(0, 4, 0, 10);
+        details.Children.Add(_linkText);
+
+        var room = Field("Room code");
+        details.Children.Add(Label("Room code"));
+        details.Children.Add(Note("You both need the same one. Share it privately: anyone who has it can join"));
+        var copy = new Button { Style = (Style)FindResource("PillButton"), Content = "Copy", Margin = new(8, 0, 0, 0) };
+        copy.Click += (_, _) => Say(copy, CopyText(_config.Link.Room) ? "Copied!" : "Busy");
+        DockPanel.SetDock(copy, Dock.Right);
+        details.Children.Add(new DockPanel { Margin = new(0, 5, 0, 8), Children = { copy, room } });
+
+        var name = Field("Your name");
+        details.Children.Add(Label("Your name"));
+        details.Children.Add(Note("What your friend sees. Leave it empty to stay \"a friend\""));
+        name.Margin = new(0, 5, 0, 8);
+        details.Children.Add(name);
+
+        var address = Field("Friend's address");
+        details.Children.Add(Label("Friend's address (optional)"));
+        details.Children.Add(Note("Not needed on the same Wi-Fi or network. Over the internet, both install a VPN such as Tailscale and enter each other's address here"));
+        address.Margin = new(0, 5, 0, 8);
+        details.Children.Add(address);
+
+        Commit(room, () => _config.Link.Room, v => _config.Link.Room = v);
+        Commit(name, () => _config.Link.Name, v => _config.Link.Name = LinkSeal.CleanName(v));
+        Commit(address, () => _config.Link.Address, v => _config.Link.Address = v);
+        Toggle(details, "Come and go by themselves", "A pet goes visiting every 10 to 25 minutes", () => _config.Link.Visits, v => _config.Link.Visits = v);
+        _visitButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Send a pet over", Margin = new(0, 0, 8, 0), IsEnabled = false };
+        _gustButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Send a gust", IsEnabled = false };
+        _visitButton.Click += (_, _) => Tell(Ipc.SendVisit);
+        _gustButton.Click += (_, _) => Tell(Ipc.Gust);
+        details.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 8, 0, 4), Children = { _visitButton, _gustButton } });
+        details.Children.Add(Note("Messages are encrypted and go straight to your friend, with no server. Windows may ask once whether to allow CozyDesk on your network"));
+        _refresh.Add(() => details.Visibility = _config.Link.Enabled ? Visibility.Visible : Visibility.Collapsed);
+
+        TextBox Field(string label)
+        {
+            var box = new TextBox { MaxLength = 80, Padding = new(7, 4, 7, 4), BorderThickness = new(1) };
+            box.SetResourceReference(BackgroundProperty, "Raised");
+            box.SetResourceReference(ForegroundProperty, "Ink");
+            box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Ink");
+            box.SetResourceReference(BorderBrushProperty, "Track");
+            AutomationProperties.SetName(box, label);
+            return box;
+        }
+        // Saved on Enter or on leaving the box, not on every letter: each new room code means starting the link again.
+        void Commit(TextBox box, Func<string> get, Action<string> set)
+        {
+            void Save()
+            {
+                if (box.Text.Trim() == get()) return;
+                set(box.Text.Trim());
+                box.Text = get();
+                Edited();
+            }
+            box.LostFocus += (_, _) => Save();
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Save(); };
+            _refresh.Add(() => { if (!box.IsKeyboardFocused) box.Text = get(); });
+        }
+    }
+
+    TextBlock _linkText = null!;
+    Button _visitButton = null!, _gustButton = null!;
 
     bool Mirroring => _config.LocalWeather.Active;
     Scene Showing => Mirroring ? _shown : _config.Scene;
@@ -405,7 +575,7 @@ public partial class ControlWindow : Window
             }
             catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { status.Text = "Couldn't open the folder: " + e.Message; }
         };
-        reload.Click += (_, _) => { Load(); BuildPets(); BuildParticles(); Refresh(); Tell(Ipc.Reload); };
+        reload.Click += (_, _) => { Load(); _sized = ""; BuildPets(); BuildParticles(); Refresh(); Tell(Ipc.Reload); };
         Load();
         BuildPets();
         BuildParticles();
@@ -696,7 +866,9 @@ public partial class ControlWindow : Window
         _refreshing = true;
         ApplyTheme();
         Master.IsChecked = _config.Enabled;
-        foreach (var action in _refresh) action();
+        foreach (var action in _refresh.ToArray()) action();
+        foreach (var action in Enumerable.Reverse(_later)) action();
+        _later.Clear();
         BuildPresets();
         UpdateSweepButton();
         EcoText.Text = EcoLabel();
@@ -894,6 +1066,7 @@ public partial class ControlWindow : Window
     {
         if (SystemPage is null) return; // raised once while the XAML is still loading
         LookPage.Visibility = sender == TabLook ? Visibility.Visible : Visibility.Collapsed;
+        PetsPage.Visibility = sender == TabPets ? Visibility.Visible : Visibility.Collapsed;
         ExtrasPage.Visibility = sender == TabExtras ? Visibility.Visible : Visibility.Collapsed;
         SystemPage.Visibility = sender == TabSystem ? Visibility.Visible : Visibility.Collapsed;
         Pages.ScrollToTop();

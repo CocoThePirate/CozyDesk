@@ -149,6 +149,8 @@ sealed class Graphics : IDisposable
         _animals.Clear();
         foreach (var strip in _packs.Values) strip.Dispose();
         _packs.Clear();
+        foreach (var ball in _balls.Values) ball.Dispose();
+        _balls.Clear();
     }
 
     readonly Dictionary<Pack, ID2D1Bitmap1> _packs = [];
@@ -165,6 +167,19 @@ sealed class Graphics : IDisposable
             strip = Context.CreateBitmap(new SizeI(across, pack.Height), (nint)p, (uint)across * 4,
                 new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
         return _packs[pack] = strip;
+    }
+
+    readonly Dictionary<(BallKind, int), ID2D1Bitmap1> _balls = [];
+
+    public unsafe ID2D1Bitmap1 Ball(BallKind kind, int turn)
+    {
+        if (_balls.TryGetValue((kind, turn), out var picture)) return picture;
+        var px = new uint[Core.Ball.Size * Core.Ball.Size];
+        Core.Ball.Compose(px, kind, turn);
+        fixed (uint* p = px)
+            picture = Context.CreateBitmap(new SizeI(Core.Ball.Size, Core.Ball.Size), (nint)p, Core.Ball.Size * 4,
+                new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
+        return _balls[(kind, turn)] = picture;
     }
 
     public void EnsureAtlas(float scale, Pack? pack)
@@ -279,6 +294,18 @@ sealed unsafe class Overlay : IDisposable
     [UnmanagedCallersOnly]
     static nint WndProc(nint h, uint m, nint w, nint l) => m == WM_NCHITTEST ? -1 /* HTTRANSPARENT */ : DefWindowProcW(h, m, w, l);
 
+    bool _secret;
+    /// <summary>Leaves this window out of screenshots, recordings and shared screens, while it stays visible here.</summary>
+    public bool Secret
+    {
+        set
+        {
+            if (_secret == value) return;
+            _secret = value;
+            SetWindowDisplayAffinity(_hwnd, value ? WDA_EXCLUDEFROMCAPTURE : 0);
+        }
+    }
+
     float Sag(int i) => (13 + 7 * (i * 37 % 5) / 4f) * Scale;
 
     public void Show(bool visible)
@@ -290,11 +317,11 @@ sealed unsafe class Overlay : IDisposable
     }
 
     /// <summary>Draws the current state. Returns false if the GPU device was lost and must be rebuilt.</summary>
-    public bool Render(Scene scene, float intensity, float dt, Visitors? visitors, double visitorSize, double friendSize, bool detailed)
+    public bool Render(Scene scene, float intensity, float dt, Visitors? visitors, double visitorSize, double friendSize, bool detailed, float presence, Ball? ball)
     {
         _time += dt;
         _count = 0;
-        float opacity = (float)scene.Opacity / 100, fade = Math.Min(1, intensity * 2.5f);
+        float opacity = (float)scene.Opacity / 100, fade = Math.Min(1, intensity * 2.5f) * presence;
         if (Field.HasPile) AddPile(Field.Pile, 0, Field.Pile.Length - 1, Field.Ground, opacity * fade);
         if (Field.HasLedgeSnow)
             for (int i = 0; i < Field.Ledges.Length; i++)
@@ -352,17 +379,25 @@ sealed unsafe class Overlay : IDisposable
                     new RawRectF(0, 2 * h, w, 3 * h), null);
             }
         }
+        if (ball is { State: not BallState.None })
+        {
+            float dot = Math.Max(1, MathF.Round(3 * Scale)), half = Ball.Size * dot / 2;
+            dc.DrawBitmap(_g.Ball(ball.Kind, ball.Turn), new RawRectF(MathF.Round(ball.X - half), MathF.Round(ball.Y - half), MathF.Round(ball.X - half) + 2 * half, MathF.Round(ball.Y - half) + 2 * half),
+                fade, Vortice.Direct2D1.InterpolationMode.NearestNeighbor, null, null);
+        }
         if (visitors is { Count: > 0 })
         {
             foreach (ref readonly var v in visitors.All)
             {
+                float seen = Math.Min(1, fade) * (v.Flies ? Field.HushAt(v.X, v.Y) : 1);
+                if (seen < 0.01f) continue;
                 // As for the companion: detailed art keeps the size of each pixel and adds more of them.
                 float size = (float)(v.IsFriend ? friendSize : visitorSize);
                 if (v.Pack is { } pack)
                 {
                     float dot = Math.Max(1, MathF.Round(3 * Scale * size)), wide = pack.Width * dot / 2, high = pack.Height * dot, up = pack.Flies ? -high / 2 : -high;
                     dc.Transform = Matrix3x2.CreateScale(v.FacesLeft == pack.FacesRight ? -1 : 1, 1) * Matrix3x2.CreateTranslation(MathF.Round(v.X), MathF.Round(v.Y));
-                    dc.DrawBitmap(_g.Strip(pack), new RawRectF(-wide, up, wide, up + high), Math.Min(1, fade), Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
+                    dc.DrawBitmap(_g.Strip(pack), new RawRectF(-wide, up, wide, up + high), seen, Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
                         new RawRectF(v.Frame * pack.Width, 0, (v.Frame + 1) * pack.Width, pack.Height), null);
                     continue;
                 }
@@ -373,7 +408,7 @@ sealed unsafe class Overlay : IDisposable
                 var strip = _g.Animal(v.Kind, v.Tint, columns, rows);
                 float half = columns * cell / 2, tall = rows * cell, top = VisitorArt.Flies(v.Kind) ? -tall / 2 : -tall;
                 dc.Transform = Matrix3x2.CreateScale(v.FacesLeft ? -1 : 1, 1) * Matrix3x2.CreateTranslation(MathF.Round(v.X), MathF.Round(v.Y));
-                dc.DrawBitmap(strip, new RawRectF(-half, top, half, top + tall), Math.Min(1, fade), Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
+                dc.DrawBitmap(strip, new RawRectF(-half, top, half, top + tall), seen, Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
                     new RawRectF(v.Frame * columns, 0, (v.Frame + 1) * columns, rows), null);
             }
             dc.Transform = Matrix3x2.Identity;
@@ -394,7 +429,7 @@ sealed unsafe class Overlay : IDisposable
 
     void AddParticle(in Particle p, float opacity)
     {
-        float alpha = p.Alpha * opacity * (0.6f + 0.4f * p.Depth), w = p.Size, h = p.Size;
+        float alpha = p.Alpha * opacity * (0.6f + 0.4f * p.Depth) * (p.Motion is Motion.Settled or Motion.Raked ? 1 : Field.HushAt(p.X, p.Y)), w = p.Size, h = p.Size;
         if (alpha < 0.004f) return;
         Matrix3x2 m;
         var tint = Vector3.One;

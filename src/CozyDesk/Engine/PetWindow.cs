@@ -20,7 +20,8 @@ sealed unsafe class PetWindow : IDisposable
     uint* _bits;
     uint[] _drawn = [];
     int _columns, _rows, _pixel, _side, _turn = -1;
-    bool _mirrored, _pressed, _dragging;
+    bool _mirrored, _pressed, _dragging, _secret;
+    byte _alpha = 255;
     POINT _at, _pressedAt;
 
     public Action? Clicked, Grabbed, Released, MenuAsked, Hovered;
@@ -35,6 +36,28 @@ sealed unsafe class PetWindow : IDisposable
         _hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             ClassNameText, "CozyDesk companion", WS_POPUP, 0, 0, 1, 1, 0, 0, GetModuleHandleW(0), 0);
         s_windows[_hwnd] = this;
+    }
+
+    /// <summary>Leaves this window out of screenshots, recordings and shared screens, while it stays visible here.</summary>
+    public bool Secret
+    {
+        set
+        {
+            if (_secret == value) return;
+            _secret = value;
+            SetWindowDisplayAffinity(_hwnd, value ? WDA_EXCLUDEFROMCAPTURE : 0);
+        }
+    }
+
+    /// <summary>0 (gone) to 255 (solid), for fading everything out together.</summary>
+    public byte Alpha
+    {
+        set
+        {
+            if (_alpha == value) return;
+            _alpha = value;
+            _turn = -1; // show it at the next opportunity
+        }
     }
 
     public void Show(bool visible)
@@ -93,7 +116,7 @@ sealed unsafe class PetWindow : IDisposable
         _at = at;
         POINT origin = default;
         SIZE size = new() { W = across, H = down };
-        BLENDFUNCTION blend = new() { Alpha = 255, Format = 1 /* AC_SRC_ALPHA */ };
+        BLENDFUNCTION blend = new() { Alpha = _alpha, Format = 1 /* AC_SRC_ALPHA */ };
         UpdateLayeredWindow(_hwnd, 0, &at, &size, _dc, &origin, 0, &blend, 2 /* ULW_ALPHA */);
     }
 

@@ -1,6 +1,6 @@
 namespace CozyDesk.Core;
 
-public enum IdleAct : byte { None, Yawn, Stretch, Chase, Hoot }
+public enum IdleAct : byte { None, Yawn, Stretch, Chase, Hoot, Lick, Wag, PushUps, Snap, LookAbout }
 
 /// <summary>
 /// Decides when a companion does something out of the ordinary, and draws it on top of the usual picture.
@@ -10,6 +10,7 @@ public sealed class IdleActs(uint seed = 0x6C078965)
 {
     uint _rng = seed == 0 ? 1 : seed;
     float _next = float.NaN, _start;
+    bool _restless;
     DateOnly _hooted;
 
     public IdleAct Act { get; private set; }
@@ -18,7 +19,9 @@ public sealed class IdleActs(uint seed = 0x6C078965)
     /// <summary>True on the one update in which the owl starts hooting.</summary>
     public bool HootNow { get; private set; }
 
-    static float Length(IdleAct act) => act switch { IdleAct.Yawn => 17, IdleAct.Stretch => 16, IdleAct.Chase => 54, _ => 26 };
+    static float Length(IdleAct act) => act switch { IdleAct.Yawn => 17, IdleAct.Stretch => 16, IdleAct.Chase => 54, IdleAct.Lick => 12, IdleAct.Wag => 22, IdleAct.PushUps => 24, IdleAct.Snap => 26, IdleAct.LookAbout => 28, _ => 26 };
+
+    static readonly IdleAct[] GeckoActs = [IdleAct.Lick, IdleAct.Wag, IdleAct.PushUps, IdleAct.Snap, IdleAct.LookAbout, IdleAct.Lick, IdleAct.Yawn];
 
     public static bool CanChase(CompanionKind kind, Weather weather) =>
         weather is (Weather.Snow or Weather.Sakura or Weather.Autumn) && kind is (CompanionKind.Cat or CompanionKind.Fox or CompanionKind.Frog or CompanionKind.Squirrel or CompanionKind.RedPanda);
@@ -26,6 +29,7 @@ public sealed class IdleActs(uint seed = 0x6C078965)
     public void Update(float clock, CompanionKind kind, Weather weather, DateTime local, bool busy)
     {
         HootNow = false;
+        _restless = kind == CompanionKind.Gecko;
         if (float.IsNaN(_next)) _next = clock + Range(25, 70) * CompanionArt.TicksPerSecond;
         if (Act != IdleAct.None)
         {
@@ -44,13 +48,16 @@ public sealed class IdleActs(uint seed = 0x6C078965)
         }
         if (clock < _next) return;
         float pick = Next();
+        if (kind == CompanionKind.Gecko) { Begin(GeckoActs[(int)(pick * GeckoActs.Length)], clock); return; }
         Begin(kind == CompanionKind.Mug ? IdleAct.Stretch : CanChase(kind, weather) && pick < 0.45f ? IdleAct.Chase : pick < 0.72f ? IdleAct.Yawn : IdleAct.Stretch, clock);
     }
 
     public void Begin(IdleAct act, float clock)
     {
         (Act, Progress, _start) = (act, 0, clock);
-        _next = clock + Range(60, 180) * CompanionArt.TicksPerSecond;
+        // Geckos are restless: a lick, a wave of the tail or a few push-ups every little while.
+        bool gecko = _restless || act >= IdleAct.Lick;
+        _next = clock + Length(act) + (gecko ? Range(7, 24) : Range(60, 180)) * CompanionArt.TicksPerSecond;
     }
 
     /// <summary>How far the companion has run from its spot during a chase, in body widths, how high it is hopping, and which way it looks.</summary>
@@ -96,6 +103,21 @@ public sealed class IdleActs(uint seed = 0x6C078965)
                     p.Line(255, 0xFFB9C7E8, x + 0.7f, y - 2.4f, x + 1.7f, y - 1.8f, 0.16f);
                 }
                 break;
+            case IdleAct.Wag:
+                // Slow, sinuous, and from the hips back.
+                Bend(pixels, scratch, width, height, 11, 20, x => MathF.Sin(t * 19 - x * 0.35f) * 1.9f * MathF.Sin(t * MathF.PI) * Math.Clamp((x - 11) / 7, 0, 1));
+                break;
+            case IdleAct.PushUps:
+                Squash(pixels, scratch, width, height, 1 + 0.17f * MathF.Max(0, MathF.Sin(t * MathF.Tau * 4)) - 0.05f);
+                break;
+            case IdleAct.LookAbout:
+                // Head up, a good look, head down.
+                float raise = t < 0.15f ? t / 0.15f : t > 0.85f ? (1 - t) / 0.15f : 1;
+                Bend(pixels, scratch, width, height, 0, 9, x => -raise * 2.6f * Math.Clamp((9 - x) / 4, 0, 1));
+                break;
+            case IdleAct.Lick or IdleAct.Snap:
+                DrawTongue(pixels, width, height, scale, t, Act == IdleAct.Snap);
+                break;
             case IdleAct.Chase when t < 0.56f:
                 // The thing being chased bobs along just ahead.
                 Span<byte> none = stackalloc byte[width * height];
@@ -104,6 +126,40 @@ public sealed class IdleActs(uint seed = 0x6C078965)
                 new PixelPainter(pixels, none, width, height, scale).Ellipse(255, colour, 1.5f, 9 + MathF.Sin(t * 45) * 2, 1.25f, 0.8f, t * 30);
                 break;
         }
+    }
+
+    /// <summary>Slides columns up or down by a smooth amount, in drawing units: enough to move a tail or a head by itself.</summary>
+    static void Bend(Span<uint> pixels, Span<uint> scratch, int width, int height, float from, float to, Func<float, float> by)
+    {
+        float scale = width / (float)CompanionArt.Width;
+        pixels[..(width * height)].CopyTo(scratch);
+        for (int x = (int)(from * scale); x < Math.Min(width, to * scale); x++)
+        {
+            int down = (int)MathF.Round(by((x + 0.5f) / scale) * scale);
+            for (int y = 0; y < height; y++)
+                pixels[y * width + x] = (uint)(y - down) < (uint)height ? scratch[(y - down) * width + x] : 0;
+        }
+    }
+
+    /// <summary>A quick lick of its own eye, or a fly that comes one loop too close.</summary>
+    static void DrawTongue(Span<uint> pixels, int width, int height, float scale, float t, bool fly)
+    {
+        const uint pink = 0xFFF08A9A, dark = 0xFF3B2A2E;
+        Span<byte> parts = stackalloc byte[width * height];
+        parts.Clear();
+        var p = new PixelPainter(pixels, parts, width, height, scale);
+        if (!fly)
+        {
+            float reach = MathF.Sin(Math.Clamp(t * 1.25f, 0, 1) * MathF.PI);
+            if (reach > 0.1f) p.Curve(255, pink, 2.4f, 16.4f, 0.4f, 14.6f, 1 + reach * 2.4f, 15.4f - reach * 1.8f, 0.55f, 0.5f);
+            return;
+        }
+        // The fly circles down until, at two thirds, it is gone.
+        float angle = t * 26, near = 1 - Math.Min(t / 0.66f, 1), fx = 4 + MathF.Cos(angle) * (1.5f + near * 3.2f), fy = 8.4f - near * 4 + MathF.Sin(angle * 1.3f) * 1.4f;
+        if (t is > 0.6f and < 0.74f) p.Line(255, pink, 3, 15, t < 0.67f ? fx : 3.6f, t < 0.67f ? fy : 11.5f, 0.45f);
+        if (t >= 0.67f) return;
+        p.Ellipse(255, dark, fx, fy, 0.75f, 0.6f);
+        p.Ellipse(255, 0xFFD5EAF4, fx + ((int)(t * 80) % 2 == 0 ? 0.8f : -0.8f), fy - 0.8f, 0.6f, 0.5f);
     }
 
     static void Squash(Span<uint> pixels, Span<uint> scratch, int width, int height, float amount)

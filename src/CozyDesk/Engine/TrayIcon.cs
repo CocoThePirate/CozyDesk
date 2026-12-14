@@ -71,13 +71,13 @@ sealed unsafe class TrayIcon : IDisposable
         fixed (byte* p = bytes) return CreateIconFromResourceEx(p + offset, length, 1, 0x30000, size, size, 0);
     }
 
-    const int IdToggle = 1, IdOpen = 2, IdCompanion = 3, IdMute = 4, IdQuit = 5, IdSweep = 6, IdPreset = 100;
+    const int IdToggle = 1, IdOpen = 2, IdCompanion = 3, IdMute = 4, IdQuit = 5, IdSweep = 6, IdPlay = 7, IdSecret = 8, IdPreset = 100;
 
     public static string SweepLabel(Weather weather) =>
         weather switch { Weather.Snow => "Clear snow", Weather.Sakura => "Rake petals", _ => "Rake leaves" };
 
     /// <summary>Shows the menu at the cursor and applies the choice to <paramref name="config"/>.</summary>
-    public MenuResult ShowMenu(CozyConfig config, Scene shown)
+    public MenuResult ShowMenu(CozyConfig config, Scene shown, bool playing)
     {
         nint menu = CreatePopupMenu(), presets = CreatePopupMenu();
         var all = Preset.BuiltIn.Concat(config.CustomPresets).ToList();
@@ -89,6 +89,8 @@ sealed unsafe class TrayIcon : IDisposable
         AppendMenuW(menu, 0x800, 0, null);
         AppendMenuW(menu, config.Companion.Visible ? 8u : 0, IdCompanion, "Desk companion");
         AppendMenuW(menu, config.Sound.Muted ? 0 : 8u, IdMute, "Ambient sound");
+        AppendMenuW(menu, playing ? 8u : 0, IdPlay, "Play mode");
+        AppendMenuW(menu, config.HideFromCapture ? 8u : 0, IdSecret, "Hide from screen sharing");
         AppendMenuW(menu, 0x800, 0, null);
         AppendMenuW(menu, 0, IdOpen, "Open CozyDesk…");
         AppendMenuW(menu, 0, IdQuit, "Quit");
@@ -104,6 +106,8 @@ sealed unsafe class TrayIcon : IDisposable
             case IdToggle: config.Enabled = !config.Enabled; return MenuResult.Changed;
             case IdCompanion: config.Companion.Visible = !config.Companion.Visible; return MenuResult.Changed;
             case IdMute: config.Sound.Muted = !config.Sound.Muted; return MenuResult.Changed;
+            case IdSecret: config.HideFromCapture = !config.HideFromCapture; return MenuResult.Changed;
+            case IdPlay: return MenuResult.Play;
             case IdSweep: return MenuResult.Sweep;
             case IdOpen: return MenuResult.Open;
             case IdQuit: return MenuResult.Quit;
@@ -117,7 +121,7 @@ sealed unsafe class TrayIcon : IDisposable
     }
 
     /// <summary>The menu on a companion, with the focus timer first.</summary>
-    public PetChoice ShowPetMenu(FocusTimer focus, double now, bool several)
+    public PetChoice ShowPetMenu(FocusTimer focus, double now, bool several, bool playing, string? friend)
     {
         nint menu = CreatePopupMenu();
         if (focus.State != FocusState.Off)
@@ -135,6 +139,14 @@ sealed unsafe class TrayIcon : IDisposable
             AppendMenuW(menu, 0, (nint)PetChoice.Play, "Play tag");
             AppendMenuW(menu, 0x800, 0, null);
         }
+        AppendMenuW(menu, playing ? 8u : 0, (nint)PetChoice.PlayMode, "Play mode: throw snowballs");
+        if (friend is not null)
+        {
+            string name = friend.Replace("&", "&&");
+            AppendMenuW(menu, 0, (nint)PetChoice.Visit, $"Visit {name}");
+            AppendMenuW(menu, 0, (nint)PetChoice.Gust, $"Send a gust to {name}");
+        }
+        AppendMenuW(menu, 0x800, 0, null);
         AppendMenuW(menu, 0, (nint)PetChoice.Hide, "Hide this one");
         AppendMenuW(menu, 0, (nint)PetChoice.Open, "Open CozyDesk…");
         POINT p;
@@ -152,6 +164,6 @@ sealed unsafe class TrayIcon : IDisposable
     }
 }
 
-enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open }
+enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open, PlayMode, Visit, Gust }
 
-enum MenuResult { None, Changed, Sweep, Open, Quit }
+enum MenuResult { None, Changed, Sweep, Play, Open, Quit }

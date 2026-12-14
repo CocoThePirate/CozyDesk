@@ -31,6 +31,8 @@ public readonly ref struct Habitat
     public bool Night { get; init; }
     /// <summary>Middle of the desk companion, or NaN when there is none.</summary>
     public float CompanionX { get; init; }
+    /// <summary>The middle and radius of a space to keep out of, normally around the pointer. A radius of 0 means none.</summary>
+    public (float X, float Y, float Radius) Hush { get; init; }
     /// <summary>Snow depth along the ground, to walk on top of.</summary>
     public ReadOnlySpan<float> Pile { get; init; }
 }
@@ -51,6 +53,8 @@ public sealed class Visitors(uint seed = 0x2545F491)
     double _nextGroup = double.NaN;
 
     public int Count { get; private set; }
+    /// <summary>Counts every group that has turned up.</summary>
+    public int Arrivals { get; private set; }
     public ReadOnlySpan<Visitor> All => _all.AsSpan(0, Count);
 
     /// <summary>Whether there is anything to draw, or something is about to arrive.</summary>
@@ -83,7 +87,7 @@ public sealed class Visitors(uint seed = 0x2545F491)
         if (!group.Enabled) RemoveWhere(friend: false);
         else if (now >= _nextGroup)
         {
-            if (!HasGroup()) Send(h, group);
+            if (!HasGroup()) { Send(h, group); Arrivals++; }
             _nextGroup = now + group.Minutes * 60 * Range(0.6f, 1.4f);
         }
 
@@ -309,6 +313,15 @@ public sealed class Visitors(uint seed = 0x2545F491)
         float pace = Math.Min(top, far * 1.6f), turn = Math.Min(1, (v.Kind == Animal.Bee ? 3.2f : 1.7f) * dt);
         v.VX += (dx / far * pace - v.VX) * turn;
         v.VY += (dy / far * pace - v.VY) * turn;
+        if (h.Hush.Radius > 0)
+        {
+            float ax = v.X - h.Hush.X, ay = v.Y - h.Hush.Y, near = h.Hush.Radius + w * 0.7f, away = MathF.Sqrt(ax * ax + ay * ay) + 0.001f;
+            if (away < near)
+            {
+                float push = (near - away) / near * 900 * h.Scale * dt;
+                (v.VX, v.VY) = (v.VX + ax / away * push, v.VY + ay / away * push);
+            }
+        }
         float flutter = v.Kind switch { Animal.Butterfly => 34, Animal.Bee => 20, _ => 9 } * h.Scale;
         float rate = v.Kind == Animal.Bee ? 6.5f : 3.4f, climb = v.VY + MathF.Cos(v.Clock * rate + v.Phase) * flutter;
         v.X += v.VX * dt;

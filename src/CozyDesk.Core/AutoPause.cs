@@ -36,18 +36,28 @@ public static class AutoPause
         || c.StartsWith("CozyDesk", StringComparison.Ordinal);
 }
 
-/// <summary>Eases the effect in over the user's ramp time and out again quickly.</summary>
+/// <summary>
+/// How strongly everything shows. Switching on, the weather gathers over the user's ramp time. Switching off, nothing is
+/// removed: it all grows faint together while the wind dies down, which reads as calm rather than as vanishing.
+/// </summary>
 public sealed class Ramp
 {
-    const double FadeOutSeconds = 0.8;
-    double _linear;
+    public const double CalmSeconds = 1.2;
+    const double AppearSeconds = 0.5;
+    double _amount, _presence;
 
-    public float Value => (float)(_linear * _linear * (3 - 2 * _linear));
-    public bool IsOff => _linear <= 0;
+    static float Smooth(double t) => (float)(t * t * (3 - 2 * t));
+
+    /// <summary>How much weather there is, 0 to 1. Holds steady while fading out.</summary>
+    public float Value => Smooth(_amount);
+    /// <summary>How visible it is, and how hard the wind blows, 0 to 1.</summary>
+    public float Presence => Smooth(_presence);
+    public bool IsOff => _presence <= 0;
 
     public void Update(double dt, bool on, double rampSeconds)
     {
-        double step = on ? (rampSeconds <= 0 ? 1 : dt / rampSeconds) : -dt / FadeOutSeconds;
-        _linear = Math.Clamp(_linear + step, 0, 1);
+        if (on && _presence <= 0) _amount = 0;
+        _presence = Math.Clamp(_presence + (on ? dt / AppearSeconds : -dt / CalmSeconds), 0, 1);
+        if (on) _amount = Math.Clamp(_amount + (rampSeconds <= 0 ? 1 : dt / rampSeconds), 0, 1);
     }
 }

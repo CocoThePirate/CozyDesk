@@ -19,9 +19,14 @@ sealed unsafe class EngineApp : IDisposable
     const double PolicyInterval = 1, SaveDelay = 0.6, ReleaseGraphicsAfter = 15;
 
     /// <summary>One monitor. The simulation outlives the GPU objects, which are dropped when idle.</summary>
-    sealed class Screen(nint monitor, RectI bounds, float scale, bool primary)
+    sealed class Screen(nint monitor, string id, RectI bounds, float scale, bool primary)
     {
         public readonly nint Monitor = monitor;
+        public readonly string Id = id;
+        /// <summary>What this screen shows. The chosen one shows the main scene; others may have their own.</summary>
+        public Scene Scene = new();
+        /// <summary>Follows the main scene, so it shares its dry spells and custom particles.</summary>
+        public bool Same = true;
         public readonly RectI Bounds = bounds;
         public readonly float Scale = scale;
         /// <summary>The Windows main display, which has the main taskbar.</summary>
@@ -47,6 +52,12 @@ sealed unsafe class EngineApp : IDisposable
     readonly SkyWatch _sky = new();
     readonly LedgeScout _scout = new();
     readonly List<Ledge> _ledges = [];
+    readonly LinkUp _link = new();
+    readonly TossStrip _strip = new();
+    readonly Ball _ball = new();
+    bool _playMode, _wasBlizzard, _wasAudible;
+    int _arrivals;
+    double _nextNote, _nextCup;
     readonly Visitors _visitors = new((uint)Environment.TickCount | 1);
 
     CozyConfig _config;
@@ -95,6 +106,14 @@ sealed unsafe class EngineApp : IDisposable
             pet.Position = x;
             Changed();
         };
+        _strip.Grabbed = (x, y) =>
+        {
+            if (_screens.Find(s => s.Home) is not { } s) return;
+            float at = x - s.Bounds.Left;
+            _ball.Scoop(s.Field.Scoop(at), at, y - s.Bounds.Top);
+            _companions.StopFetch();
+        };
+        _strip.LetGo = _ball.Throw;
         _companions.MenuAsked = id => _askedAbout = id; // shown from the loop, not from inside the window's own message
 
         _companions.Hooted = _soundscape.Hoot;
@@ -155,6 +174,7 @@ sealed unsafe class EngineApp : IDisposable
         if (_askedAbout is { } id) { _askedAbout = null; ShowPetMenu(id); }
         bool animating = Animating();
         if (animating || _companions.Visible) FindLedges(now);
+        UpdateStrip();
 
         double next = Math.Min(_nextPolicy, _saveAt);
         if (animating)
@@ -173,6 +193,7 @@ sealed unsafe class EngineApp : IDisposable
             if (now >= _nextCritter)
             {
                 _companions.Now = now;
+                _companions.Sleepy = _config.Companion.SleepyMinutes > 0 && LedgeScout.InputAge() >= _config.Companion.SleepyMinutes * 60;
                 _companions.Tick((float)(now - _lastCritter), _dry ? Weather.Fireflies : _scene.Weather, _night, _config.Companion.Antics);
                 _lastCritter = now;
                 _nextCritter = now + 1.0 / _companions.StepsPerSecond;
@@ -188,7 +209,8 @@ sealed unsafe class EngineApp : IDisposable
     {
         if (Now < _graphicsRetryAt) return false;
         foreach (var s in _screens)
-            if (Active(s) && !(_dry && s.Field.IsEmpty && s.Overlay is not null && !_scene.FairyLights && !(s.Home && (Flyers.Any || _visitors.Busy(Now))))) return true;
+            if (Active(s) && !(_dry && s.Same && s.Field.IsEmpty && s.Overlay is not null && !s.Scene.FairyLights
+                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None)))) return true;
         return false;
     }
 
@@ -201,9 +223,17 @@ sealed unsafe class EngineApp : IDisposable
         {
             foreach (var s in _screens) s.Field.Clear();
             _visitors.Clear();
+            _ball.Clear();
             UpdateVisibility();
             return;
         }
+
+        // On the way out everything grows faint together while the wind dies down.
+        float presence = _ramp.Presence;
+        bool calming = !_config.Enabled;
+        _companions.Alpha = (byte)(presence * 255);
+        POINT pointer = default;
+        bool hush = _config.ReadingBubble && GetCursorPos(&pointer);
 
         bool healthy = true;
         try
@@ -211,17 +241,22 @@ sealed unsafe class EngineApp : IDisposable
             _graphics ??= new Graphics();
             bool frosty = false;
             float atlasScale = 0;
-            foreach (var s in _screens) atlasScale = Math.Max(atlasScale, s.Scale * (float)_scene.Size);
+            foreach (var s in _screens) atlasScale = Math.Max(atlasScale, s.Scale * (float)s.Scene.Size);
             _graphics.EnsureAtlas(atlasScale, _particles);
             foreach (var s in _screens)
             {
                 if (!Active(s)) continue;
                 s.Field.FrostAllowed = _config.FrostedCorners;
-                s.Field.Pack = _particles;
-                s.Field.Update(dt, _scene, _dry ? 0 : _ramp.Value, _config.AutoMelt);
+                s.Field.Pack = s.Same ? _particles : null;
+                _hush = hush ? (pointer.X - s.Bounds.Left, pointer.Y - s.Bounds.Top, 120 * s.Scale) : default;
+                s.Field.SetHush(_hush.X, _hush.Y, _hush.Radius);
+                var scene = s.Scene;
+                if (calming) scene = scene with { Wind = scene.Wind * presence, Gust = scene.Gust * presence, FallSpeed = Math.Max(0.25, scene.FallSpeed * (0.35 + 0.65 * presence)) };
+                s.Field.Update(dt, scene, _dry && s.Same ? 0 : _ramp.Value, _config.AutoMelt);
                 s.Overlay ??= new Overlay(_graphics, s.Bounds, s.Scale, s.Field);
-                if (s.Home) UpdateVisitors(s, now, dt);
-                healthy &= s.Overlay.Render(_scene, _ramp.Value, dt, s.Home ? _visitors : null, _config.Visitors.Size, _config.Companion.Size, _config.Companion.Detailed);
+                s.Overlay.Secret = _config.HideFromCapture;
+                if (s.Home) { UpdateVisitors(s, now, dt); UpdateBall(s, dt); }
+                healthy &= s.Overlay.Render(s.Scene, _ramp.Value, dt, s.Home ? _visitors : null, _config.Visitors.Size, _config.Companion.Size, _config.Companion.Detailed, presence, s.Home ? _ball : null);
                 s.Overlay.Show(true);
                 frosty |= s.Field.Frost > 0;
             }
@@ -238,6 +273,92 @@ sealed unsafe class EngineApp : IDisposable
         }
     }
 
+    (float X, float Y, float Radius) _hush;
+
+    // ---------------------------------------------------------------- play
+
+    /// <summary>Puts the strip there only while somebody means to use it.</summary>
+    void UpdateStrip()
+    {
+        bool keys = _config.Companion.Toss && GetAsyncKeyState(0x11 /* CONTROL */) < 0 && GetAsyncKeyState(0x10 /* SHIFT */) < 0;
+        var home = _screens.Find(s => s.Home);
+        bool wanted = (keys || _playMode) && home is not null && Active(home) && _config.Enabled && !_inMenu;
+        if (home is null) return;
+        int tall = (int)(64 * home.Scale);
+        _strip.Place(wanted, new(home.Bounds.Left, home.Ground - tall, home.Bounds.Right, home.Ground));
+    }
+
+    void UpdateBall(Screen s, float dt)
+    {
+        if (_ball.State == BallState.None) return;
+        if (_strip.Holding)
+        {
+            POINT p;
+            GetCursorPos(&p);
+            _ball.Carry(p.X - s.Bounds.Left, p.Y - s.Bounds.Top);
+        }
+        bool crumbled = _ball.Update(dt, s.Bounds.Width, s.Ground - s.Bounds.Top, s.Scale);
+        if (_ball.State is BallState.Flying or BallState.Resting) _companions.Fetch(_ball.X, _ball.Catchable);
+        bool caught = _companions.TakeCatch();
+        if (!crumbled && !caught) return;
+        s.Field.Burst(_ball.X, _ball.Y, _ball.Kind);
+        _ball.Clear();
+        _companions.StopFetch();
+    }
+
+    // ---------------------------------------------------------------- emotes and friends
+
+    /// <summary>The small things they remark on.</summary>
+    void UpdateEmotes(double now)
+    {
+        bool blizzard = _scene.IsBlizzard && !_dry && _config.Enabled, audible = _config.Sound.Audible && _config.Enabled;
+        if (blizzard && !_wasBlizzard) _companions.Say(Emote.Flake, everyone: true);
+        if (_visitors.Arrivals != _arrivals) _companions.Say(Emote.Surprise, everyone: true);
+        if (audible && (!_wasAudible || now > _nextNote))
+        {
+            _companions.Say(Emote.Note);
+            _nextNote = now + 50 + Random.Shared.NextDouble() * 70;
+        }
+        if (_companions.Focus.State == FocusState.Working && now > _nextCup)
+        {
+            _companions.Say(Emote.Mug, everyone: _nextCup == 0);
+            _nextCup = now + 300;
+        }
+        else if (_companions.Focus.State != FocusState.Working) _nextCup = 0;
+        (_wasBlizzard, _wasAudible, _arrivals) = (blizzard, audible, _visitors.Arrivals);
+    }
+
+    void UpdateLink(double now)
+    {
+        _link.Update(_config.Link, now);
+        var brain = _link.Brain;
+        if (_companions.TakeGuestLeft()) _link.GuestLeft(now);
+        if (brain.PetIsAway && _companions.HasLeft) _link.PetLeft(now);
+        while (brain.TryNews(out var news))
+        {
+            string who = news.From.Length > 0 ? news.From : "A friend";
+            switch (news.What)
+            {
+                case LinkNews.PetMayLeave: _companions.SendAway((CompanionKind)news.Kind); break;
+                case LinkNews.PetReturns: _companions.BringBack(); break;
+                case LinkNews.GuestArrives:
+                    if (!_companions.Welcome((CompanionKind)news.Kind, news.Size)) _link.GuestLeft(now); // nobody home: straight back
+                    break;
+                case LinkNews.GustArrives:
+                    foreach (var s in _screens) if (s.Home && Active(s)) s.Field.Gust((Weather)news.Kind, (_arrivals & 1) == 0);
+                    _companions.Say(Emote.Surprise, everyone: true);
+                    break;
+                case LinkNews.VisitRefused: _tray.Notify("Not right now", $"{who} already has company. Try again in a little while."); break;
+            }
+        }
+        if (brain.WantsToVisit(now)) SendVisit();
+    }
+
+    void SendVisit()
+    {
+        if (_companions.Traveller() is { } pet) _link.AskToVisit(pet.Kind, pet.Size, Now);
+    }
+
     static readonly FlyingFriends NoFlyers = new();
     /// <summary>The flying companions, unless the companion is switched off.</summary>
     FlyingFriends Flyers => _config.Companion.Visible ? _config.Friends : NoFlyers;
@@ -248,15 +369,17 @@ sealed unsafe class EngineApp : IDisposable
         {
             Width = s.Bounds.Width, Ground = s.Ground - s.Bounds.Top, Scale = s.Scale, Pile = s.Field.Pile,
             Weather = _scene.Weather, Fair = _dry, Night = _night,
-            CompanionX = _companions.GreetingSpot,
+            CompanionX = _companions.GreetingSpot, Hush = _hush,
         };
         _visitors.Update(now, dt, habitat, _config.Visitors, Flyers, _config.Companion.Size);
     }
 
     void FindLedges(double now)
     {
-        bool climbing = _companions.Visible && _config.Companion.Roam;
-        bool snow = _config.SettleOnWindows && !_dry && _scene.Weather != Weather.Fireflies && (_scene.Accumulate || _scene.Weather == Weather.Rain);
+        bool climbing = _companions.Visible && (_config.Companion.Roam || _config.Companion.Follow);
+        bool snow = false;
+        if (_config.SettleOnWindows)
+            foreach (var s in _screens) snow |= !(s.Same && _dry) && s.Scene.Weather != Weather.Fireflies && (s.Scene.Accumulate || s.Scene.Weather == Weather.Rain);
         if (!snow && !climbing)
         {
             if (!_ledgesInUse) return;
@@ -276,7 +399,15 @@ sealed unsafe class EngineApp : IDisposable
         {
             _scout.Fill(_ledges, s.Bounds, s.Ground, s.Scale);
             s.Field.SetLedges(snow ? CollectionsMarshal.AsSpan(_ledges) : []);
-            if (s.Home) _companions.SetLedges(_ledges);
+            if (!s.Home) continue;
+            if (_config.Companion.Follow)
+            {
+                // The window in use counts however high up it is, as long as there is room on top.
+                nint front = GetForegroundWindow();
+                _companions.Favourite = front * 16;
+                if (_scout.TopOf(front, s.Bounds, s.Ground, s.Scale) is { } top && !_ledges.Contains(top)) _ledges.Add(top);
+            }
+            _companions.SetLedges(_ledges);
         }
     }
 
@@ -310,8 +441,8 @@ sealed unsafe class EngineApp : IDisposable
 
     void Sweep()
     {
-        if (!_config.Enabled || !_scene.CanSweep) return;
-        foreach (var s in _screens) if (Active(s)) s.Field.StartSweep();
+        if (!_config.Enabled) return;
+        foreach (var s in _screens) if (Active(s) && s.Scene.CanSweep) s.Field.StartSweep();
     }
 
     void ReleaseGraphics()
@@ -325,6 +456,7 @@ sealed unsafe class EngineApp : IDisposable
 
     void UpdatePolicy()
     {
+        double started = Now;
         SYSTEM_POWER_STATUS power;
         GetSystemPowerStatus(&power);
         _pause = AutoPause.Evaluate(_config, new(_locked, _displayOff, power.Saver == 1, power.AC == 0, power.Percent <= 100 ? power.Percent : null));
@@ -337,8 +469,16 @@ sealed unsafe class EngineApp : IDisposable
         }
         ChooseScene();
         _particles = _scene.Particles.Length == 0 ? null : _packs.Find(p => p.Type == PackType.Particle && p.Id == _scene.Particles);
+        foreach (var s in _screens)
+        {
+            var own = s.Home ? null : OwnScene(s.Id);
+            s.Same = s.Home || own?.Scene is null;
+            s.Scene = s.Same ? _scene : own!.Scene!;
+        }
         UpdateVisibility();
         UpdateFocus();
+        UpdateEmotes(started);
+        UpdateLink(started);
 
         double now = Now, elapsed = now - _statAt;
         if (elapsed >= 0.9)
@@ -364,7 +504,8 @@ sealed unsafe class EngineApp : IDisposable
             if (!active) s.Overlay?.Show(false);
             if (s.Home) _companions.Place(s.Bounds, s.Ground, s.Scale, _config.Companion);
         }
-        _companions.Show(homeActive && _config.Enabled && _config.Companion.Visible);
+        _companions.Show(homeActive && (_config.Enabled || !_ramp.IsOff) && _config.Companion.Visible);
+        _companions.Secret = _config.HideFromCapture;
         _soundscape.Set(_config.Sound, homeActive && _config.Enabled);
 
         if (any) _hiddenSince = now;
@@ -413,6 +554,8 @@ sealed unsafe class EngineApp : IDisposable
         return AutoPause.IsFullscreen(r, s.Bounds, ClassName(window), captioned);
     }
 
+    ScreenScene? OwnScene(string id) => _config.Screens.Find(s => s.Monitor.Equals(id, StringComparison.OrdinalIgnoreCase));
+
     void FindScreens()
     {
         ReleaseGraphics();
@@ -422,13 +565,13 @@ sealed unsafe class EngineApp : IDisposable
         _screens.Clear();
         for (int i = 0; i < displays.Count; i++)
         {
-            if (i != home && !_config.AllMonitors) continue;
             var d = displays[i];
+            if (i != home && ScreenScene.SceneFor(OwnScene(d.Id), _config.AllMonitors, _config.Scene) is null) continue;
             uint dpi = 96, y;
             GetDpiForMonitor(d.Handle, 0, &dpi, &y);
             float scale = dpi / 96f;
             var screen = old.Find(s => s.Monitor == d.Handle && s.Bounds == d.Bounds && s.Scale == scale && s.Primary == d.Primary)
-                ?? new(d.Handle, d.Bounds, scale, d.Primary);
+                ?? new(d.Handle, d.Id, d.Bounds, scale, d.Primary);
             screen.Home = i == home;
             _screens.Add(screen);
         }
@@ -450,7 +593,7 @@ sealed unsafe class EngineApp : IDisposable
         _config = next;
         if (old.Hotkey != next.Hotkey) RegisterHotkey();
         if (old.StartWithWindows != next.StartWithWindows) ApplyAutostart();
-        if (old.AllMonitors != next.AllMonitors || old.Monitor != next.Monitor) FindScreens();
+        if (old.AllMonitors != next.AllMonitors || old.Monitor != next.Monitor || !old.Screens.SequenceEqual(next.Screens)) FindScreens();
         _saveAt = Now + SaveDelay;
         if (old.Enabled != next.Enabled) _trayTip = "";
         _nextPolicy = 0;
@@ -495,7 +638,7 @@ sealed unsafe class EngineApp : IDisposable
         {
             Config = _config, Fps = _fps, RamMb = PrivateMemoryMb(), CpuPercent = _cpuPercent,
             Particles = particles, State = _state, HotkeyOk = _hotkeyOk,
-            Scene = _scene, Falling = !_dry, Local = _local, Focus = _companions.Focus.Describe(Now),
+            Scene = _scene, Falling = !_dry, Local = _local, Focus = _companions.Focus.Describe(Now), Link = _link.Describe(_config.Link), Friends = _link.Open ? _link.Brain.Friends : 0, Play = _playMode,
         };
         SendText(_settings, Ipc.Status, JsonSerializer.Serialize(status, CozyJson.Default.EngineStatus), _hwnd);
     }
@@ -538,6 +681,9 @@ sealed unsafe class EngineApp : IDisposable
                 else if (w == Ipc.Visit) _visitors.Summon();
                 else if (w == Ipc.Reload) LoadPacks();
                 else if (w == Ipc.Focus) SetFocus((int)l);
+                else if (w == Ipc.Gust) _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now);
+                else if (w == Ipc.SendVisit) SendVisit();
+                else if (w == Ipc.Play) _playMode = !_playMode;
                 else if (w == Ipc.Quit) _quit = true;
                 return true;
             case WM_COPYDATA:
@@ -573,10 +719,11 @@ sealed unsafe class EngineApp : IDisposable
         if (_inMenu) return;
         _inMenu = true;
         SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
-        var result = _tray.ShowMenu(_config, _scene);
+        var result = _tray.ShowMenu(_config, _scene, _playMode);
         KillTimer(_hwnd, 1);
         _inMenu = false;
         if (result == MenuResult.Changed) Changed();
+        else if (result == MenuResult.Play) _playMode = !_playMode;
         else if (result == MenuResult.Sweep) Sweep();
         else if (result == MenuResult.Open) OpenSettings();
         else if (result == MenuResult.Quit) _quit = true;
@@ -589,7 +736,7 @@ sealed unsafe class EngineApp : IDisposable
         if (_inMenu) return;
         _inMenu = true;
         SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
-        var choice = _tray.ShowPetMenu(_companions.Focus, Now, _companions.Count > 1);
+        var choice = _tray.ShowPetMenu(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null);
         KillTimer(_hwnd, 1);
         _inMenu = false;
         switch (choice)
@@ -600,6 +747,9 @@ sealed unsafe class EngineApp : IDisposable
             case PetChoice.Nap: _companions.Suggest(Company.Nap); break;
             case PetChoice.Play: _companions.Suggest(Company.Tag); break;
             case PetChoice.Open: OpenSettings(); break;
+            case PetChoice.PlayMode: _playMode = !_playMode; break;
+            case PetChoice.Visit: SendVisit(); break;
+            case PetChoice.Gust: _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now); break;
             case PetChoice.Hide:
                 // The last one out switches the companion off, so it can be switched back on the same way.
                 if (_config.Companion.Pets.Count > 1) _config.Companion.Pets.RemoveAll(p => p.Id == id);
@@ -682,6 +832,8 @@ sealed unsafe class EngineApp : IDisposable
     {
         _tray.Dispose();
         _soundscape.Dispose();
+        _link.Dispose();
+        _strip.Dispose();
         _companions.Dispose();
         ReleaseGraphics();
         s_instance = null;

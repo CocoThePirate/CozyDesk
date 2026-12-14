@@ -93,6 +93,26 @@ sealed unsafe class LedgeScout
         _nextList = 0;
     }
 
+    /// <summary>The top of one window as a ledge, however high it is, or null if there is no room above it or it is covered.</summary>
+    public Ledge? TopOf(nint window, RectI screen, int ground, float scale)
+    {
+        _covers.Clear();
+        foreach (var w in _windows)
+        {
+            if (w.Handle != window) { _covers.Add(w.Bounds); continue; }
+            if (!w.Top || w.Bounds.Top > ground - 44 * scale || w.Bounds.Top < screen.Top + 60 * scale) return null;
+            _one.Clear();
+            LedgeFinder.AddVisible(_one, new(window * 16, Math.Max(screen.Left, w.Bounds.Left + 6 * scale), Math.Min(screen.Right, w.Bounds.Right - 6 * scale), w.Bounds.Top),
+                CollectionsMarshal.AsSpan(_covers), 110 * scale);
+            if (_one.Count == 0) return null;
+            var best = _one.MaxBy(l => l.Right - l.Left);
+            return best with { Left = best.Left - screen.Left, Right = best.Right - screen.Left, Y = best.Y - screen.Top };
+        }
+        return null;
+    }
+
+    readonly List<Ledge> _one = [];
+
     /// <summary>Lists the visible ledges on one screen, in its own coordinates.</summary>
     public void Fill(List<Ledge> output, RectI screen, int ground, float scale)
     {
@@ -233,7 +253,7 @@ sealed unsafe class LedgeScout
         Math.Max(0, Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left)) / (float)Math.Max(1, Math.Max(a.Right - a.Left, b.Right - b.Left));
 
     /// <summary>Seconds since the last key press, click or mouse movement.</summary>
-    static double InputAge()
+    public static double InputAge()
     {
         uint* info = stackalloc uint[2] { 8, 0 };
         return GetLastInputInfo(info) ? unchecked((uint)Environment.TickCount - info[1]) / 1000.0 : 0;

@@ -101,6 +101,86 @@ public sealed class ParticleField
         }
     }
 
+    (float X, float Y, float Radius) _hush;
+
+    /// <summary>A clear space, normally around the mouse pointer. A radius of 0 means none.</summary>
+    public void SetHush(float x, float y, float radius) => _hush = (x, y, radius);
+
+    /// <summary>How visible something in the air may be at a point: nothing at all near the pointer, everything outside.</summary>
+    public float HushAt(float x, float y)
+    {
+        if (_hush.Radius <= 0) return 1;
+        float dx = x - _hush.X, dy = y - _hush.Y, far = MathF.Sqrt(dx * dx + dy * dy) / _hush.Radius;
+        float t = Math.Clamp((far - 0.82f) / 0.3f, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    /// <summary>Takes a handful off the taskbar: snow if there is any, then leaves or petals, or else a ball of wool.</summary>
+    public BallKind Scoop(float x)
+    {
+        float reach = 26 * Scale, depth = 0;
+        int from = Column(x - reach), to = Column(x + reach);
+        for (int i = from; i <= to; i++) depth = Math.Max(depth, _pile[i]);
+        if (depth > 3 * Scale)
+        {
+            for (int i = from; i <= to; i++)
+            {
+                float d = (i * PileColumnWidth - x) / reach;
+                _pile[i] *= Math.Clamp(0.1f + d * d, 0, 1);
+            }
+            return BallKind.Snow;
+        }
+        int found = 0;
+        bool petals = false;
+        for (int i = 0; i < Count; i++)
+        {
+            ref var p = ref _pool[i];
+            if (p.Motion != Motion.Settled || p.OnLedge || p.Dying || MathF.Abs(p.X - x) > reach * 1.6f) continue;
+            p.Dying = true;
+            petals = p.Sprite is Sprite.Petal or Sprite.PetalSplit;
+            found++;
+        }
+        return found > 1 ? petals ? BallKind.Petals : BallKind.Leaves : BallKind.Yarn;
+    }
+
+    /// <summary>The ball falls apart.</summary>
+    public void Burst(float x, float y, BallKind kind)
+    {
+        if (kind == BallKind.Yarn) return;
+        for (int i = 0; i < 18 && _splashes < MaxSplashes && Count < Capacity; i++)
+        {
+            AddClump(x + Range(-8, 8) * Scale, y, Range(-170, 170), -Range(60, 260), (kind == BallKind.Snow ? Range(5, 11) : Range(13, 22)) * Scale);
+            if (kind != BallKind.Snow) Flutter(ref _pool[Count - 1], kind == BallKind.Petals ? Weather.Sakura : Weather.Autumn);
+        }
+    }
+
+    /// <summary>A gust sent by a friend: an armful of their weather blown right across the screen.</summary>
+    public void Gust(Weather weather, bool fromLeft)
+    {
+        for (int i = 0; i < 110 && _splashes < MaxSplashes && Count < Capacity; i++)
+        {
+            float way = fromLeft ? 1 : -1, x = fromLeft ? -Next() * Width * 0.35f : Width * (1 + Next() * 0.35f);
+            AddClump(x, Range(0.15f, 0.95f) * Ground, way * Range(1300, 2500), -Range(20, 160), Range(12, 24) * Scale);
+            Flutter(ref _pool[Count - 1], weather);
+            _pool[Count - 1].Life = Range(3.2f, 5);
+        }
+    }
+
+    /// <summary>Turns a clump into something light of the given season.</summary>
+    void Flutter(ref Particle p, Weather weather)
+    {
+        p.Motion = Motion.Confetti;
+        p.Life = Range(1.8f, 3.2f);
+        (p.Phase, p.PhaseSpeed, p.Rotation, p.Spin) = (Next() * MathF.Tau, Range(2, 5), Next() * MathF.Tau, Range(-2, 2));
+        switch (weather)
+        {
+            case Weather.Sakura: (p.Sprite, p.Tint) = (Next() < 0.6f ? Sprite.Petal : Sprite.PetalSplit, (byte)(Next() * 3)); break;
+            case Weather.Autumn: (p.Sprite, p.Tint, p.Size) = (Next() < 0.6f ? Sprite.Maple : Sprite.Oak, (byte)(3 + Next() * 4), p.Size * 1.4f); break;
+            case Weather.Fireflies: (p.Sprite, p.Size) = (Sprite.Firefly, p.Size * 1.6f); break;
+            default: p.Sprite = Next() < 0.5f ? Sprite.SnowFlake : Next() < 0.5f ? Sprite.SnowStar : Sprite.SnowSoft; break; // rain would only look like scratches
+        }
+    }
+
     /// <summary>Throws a handful of petals into the air.</summary>
     public void Celebrate(float x, float y, int count = 46)
     {
@@ -393,6 +473,12 @@ public sealed class ParticleField
         p.X += vx * dt;
         p.Y += p.VY * speed * dt;
         p.Rotation = rain || (custom && _pack!.PointsAlong) ? MathF.Atan2(-vx, p.VY * speed) : p.Rotation + p.Spin * dt;
+        if (_hush.Radius > 0 && !p.Dying)
+        {
+            // Part gently around the pointer; whatever cannot get out of the way in time fades there instead.
+            float dx = p.X - _hush.X, dy = p.Y - _hush.Y, near = _hush.Radius * 1.25f, far = MathF.Sqrt(dx * dx + dy * dy);
+            if (far < near) p.X += (dx >= 0 ? 1 : -1) * (near - far) * (rain ? 5 : 2.2f) * dt;
+        }
         WrapX(ref p);
 
         bool lands = rain || (scene.Accumulate && !(custom && !_pack!.Settles));

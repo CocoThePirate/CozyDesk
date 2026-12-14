@@ -347,6 +347,7 @@
         <Border Grid.Row="4" Background="{DynamicResource CardFill}" CornerRadius="10" Margin="16,0,16,8">
             <UniformGrid Rows="1">
                 <RadioButton x:Name="TabLook" Style="{StaticResource Segment}" Content="Look" IsChecked="True" Checked="OnTab"/>
+                <RadioButton x:Name="TabPets" Style="{StaticResource Segment}" Content="Pets" Checked="OnTab"/>
                 <RadioButton x:Name="TabExtras" Style="{StaticResource Segment}" Content="Extras" Checked="OnTab"/>
                 <RadioButton x:Name="TabSystem" Style="{StaticResource Segment}" Content="System" Checked="OnTab"/>
             </UniformGrid>
@@ -355,6 +356,7 @@
         <ScrollViewer x:Name="Pages" Grid.Row="5" VerticalScrollBarVisibility="Auto" Margin="16,0,4,0" Focusable="False">
             <Grid Margin="0,0,12,0">
                 <StackPanel x:Name="LookPage"/>
+                <StackPanel x:Name="PetsPage" Visibility="Collapsed"/>
                 <StackPanel x:Name="ExtrasPage" Visibility="Collapsed"/>
                 <StackPanel x:Name="SystemPage" Visibility="Collapsed"/>
             </Grid>

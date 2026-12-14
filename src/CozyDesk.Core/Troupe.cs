@@ -3,7 +3,7 @@ namespace CozyDesk.Core;
 public enum Pose : byte { Sit, Walk, Leap, Sleep }
 /// <summary>The edge of the screen a pet's feet are on. Only climbers leave the floor, always in this order going forwards.</summary>
 public enum Side : byte { Floor, RightWall, Ceiling, LeftWall }
-public enum Company : byte { None, Nap, Tag, Huddle }
+public enum Company : byte { None, Nap, Tag, Huddle, Fetch }
 
 /// <summary>What a companion is able to do.</summary>
 public readonly record struct Talents(bool Walks, bool Leaps, bool ClimbsWalls, bool Plays, float Pace)
@@ -28,7 +28,7 @@ public readonly ref struct Stage
     public float Width { get; init; }
     public float Ground { get; init; }
     public float Scale { get; init; }
-    /// <summary>Width and height of one companion.</summary>
+    /// <summary>Width and height of a companion at 1×.</summary>
     public float Body { get; init; }
     public float Tall { get; init; }
     public bool Raining { get; init; }
@@ -36,7 +36,17 @@ public readonly ref struct Stage
     public bool Roam { get; init; }
     /// <summary>A focus session is on, so everyone sits still.</summary>
     public bool Focus { get; init; }
+    /// <summary>The user has been away for a while: everyone beds down.</summary>
+    public bool Sleepy { get; init; }
+    /// <summary>The <see cref="Ledge.Owner"/> of the window the first companion likes to sit on, or 0.</summary>
+    public long Favourite { get; init; }
     public ReadOnlySpan<Ledge> Ledges { get; init; }
+}
+
+/// <summary>Who takes part, where they live and how large they are.</summary>
+public readonly record struct Role(string Id, Talents Can, double Home, float Size = 1)
+{
+    public static implicit operator Role((string Id, Talents Can, double Home) r) => new(r.Id, r.Can, r.Home);
 }
 
 /// <summary>One companion on the taskbar, a window or, for the gecko, a wall.</summary>
@@ -51,6 +61,16 @@ public sealed class Pet
     public Pose Pose { get; internal set; }
     public bool FacesRight { get; internal set; }
     public bool Held { get; internal set; }
+    /// <summary>Multiplier, 1 to 4, and the width and height that follow from it.</summary>
+    public float Size { get; internal set; } = 1;
+    public float Body { get; internal set; }
+    public float Tall { get; internal set; }
+    /// <summary>Tucked in, because nobody is at the computer.</summary>
+    public bool Blanket { get; internal set; }
+    /// <summary>On a visit to a friend's screen, so not on this one.</summary>
+    public bool Away { get; internal set; }
+    /// <summary>Visiting from a friend's screen.</summary>
+    public bool Guest { get; internal set; }
     public bool Airborne { get; internal set; }
     /// <summary>Counts up while moving, for the legs.</summary>
     public float Stride { get; internal set; }
@@ -60,7 +80,10 @@ public sealed class Pet
     public bool Moving => _walking || Airborne || Held;
 
     internal float _home, _vx, _vy, _goal, _pace, _rest, _along;
-    internal bool _walking, _placed;
+    internal bool _walking, _placed, _leaving;
+    internal float _stay;
+    /// <summary>Where a jump is meant to end. Anything else is passed by, or it would land back where it started.</summary>
+    internal Ledge _aim;
     internal Ledge _perch, _target;
 }
 
@@ -72,6 +95,8 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
 {
     public const int Max = 3;
     const float Gravity = 1700;
+    /// <summary>Residents and one guest.</summary>
+    public const int Seats = Max + 1;
 
     readonly List<Pet> _pets = [];
     uint _rng = seed == 0 ? 1 : seed;
@@ -85,31 +110,38 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
     {
         get
         {
-            foreach (var p in _pets) if (p.Moving) return true;
+            foreach (var p in _pets) if (p.Moving && !p.Away) return true;
             return false;
         }
     }
 
-    /// <summary>Sets who is here. Anyone who was already here stays exactly where they are.</summary>
-    public void Cast(ReadOnlySpan<(string Id, Talents Can, double Home)> wanted)
+    /// <summary>Sets who lives here. Anyone who was already here stays exactly where they are, and so does a guest.</summary>
+    public void Cast(ReadOnlySpan<Role> wanted)
     {
-        bool same = wanted.Length == _pets.Count;
+        wanted = wanted[..Math.Min(Max, wanted.Length)];
+        int residents = 0;
+        foreach (var p in _pets) if (!p.Guest) residents++;
+        bool same = wanted.Length == residents;
         for (int i = 0; same && i < wanted.Length; i++) same = _pets[i].Id == wanted[i].Id;
         if (!same)
         {
             var old = _pets.ToArray();
             _pets.Clear();
-            foreach (var w in wanted[..Math.Min(Max, wanted.Length)])
-                _pets.Add(Array.Find(old, p => p.Id == w.Id) ?? new Pet { Id = w.Id, _rest = Range(5, 20) });
+            foreach (var w in wanted)
+            {
+                string id = w.Id;
+                _pets.Add(Array.Find(old, p => p.Id == id && !p.Guest) ?? new Pet { Id = id, _rest = Range(5, 20) });
+            }
+            foreach (var p in old) if (p.Guest) _pets.Add(p);
             EndCompany();
         }
-        for (int i = 0; i < _pets.Count; i++) (_pets[i].Can, _pets[i]._home) = (wanted[i].Can, (float)wanted[i].Home);
+        for (int i = 0; i < wanted.Length; i++) (_pets[i].Can, _pets[i]._home, _pets[i].Size) = (wanted[i].Can, (float)wanted[i].Home, wanted[i].Size);
     }
 
     /// <summary>Puts a pet back at its own spot on the taskbar, as when the screen or its size changes.</summary>
-    public void SendHome(Pet p) => p._placed = false;
+    public void SendHome(Pet p) { if (!p.Away && !p.Guest && !p._leaving) p._placed = false; }
 
-    static float HomeX(Pet p, in Stage s) => s.Body / 2 + p._home * Math.Max(1, s.Width - s.Body);
+    static float HomeX(Pet p, in Stage s) => p.Body / 2 + p._home * Math.Max(1, s.Width - p.Body);
     /// <summary>The 0 to 1 position to remember for where a pet stands now.</summary>
     public static double HomeOf(Pet p, float width, float body) => Math.Clamp((p.X - body / 2) / Math.Max(1, width - body), 0, 1);
 
@@ -119,26 +151,26 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
     {
         EndCompany();
         Stop(p);
-        (p.Held, p.Airborne, p._perch, p.Side, p.Pose) = (true, false, default, Side.Floor, Pose.Sit);
+        (p.Held, p.Airborne, p._perch, p.Side, p.Pose, p._aim) = (true, false, default, Side.Floor, Pose.Sit, default);
     }
 
     /// <param name="x">Where its feet should be.</param>
     public void Carry(Pet p, float x, float y, in Stage s)
     {
         if (MathF.Abs(x - p.X) > 1) p.FacesRight = x > p.X;
-        p.X = Math.Clamp(x, s.Body / 2, Math.Max(s.Body / 2, s.Width - s.Body / 2));
-        p.Y = s.Roam ? Math.Clamp(y, s.Tall * 0.5f, s.Ground) : s.Ground;
+        p.X = Math.Clamp(x, p.Body / 2, Math.Max(p.Body / 2, s.Width - p.Body / 2));
+        p.Y = s.Roam ? Math.Clamp(y, p.Tall * 0.5f, s.Ground) : s.Ground;
     }
 
     public void Release(Pet p, in Stage s)
     {
         p.Held = false;
         p._rest = Range(20, 60);
-        float near = s.Body * 0.9f;
+        float near = p.Body * 0.9f;
         if (p.Can.ClimbsWalls && s.Roam && p.Y < s.Ground - near)
         {
             // Sticky feet: let go of near an edge, it hangs on.
-            if (p.Y < near + s.Tall) { (p.Side, p.Y) = (Side.Ceiling, 0); return; }
+            if (p.Y < near + p.Tall) { (p.Side, p.Y) = (Side.Ceiling, 0); return; }
             if (p.X < near) { (p.Side, p.X) = (Side.LeftWall, 0); return; }
             if (p.X > s.Width - near) { (p.Side, p.X) = (Side.RightWall, s.Width); return; }
         }
@@ -150,6 +182,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
     public void Update(float dt, in Stage s)
     {
         dt = Math.Clamp(dt, 0, 0.25f);
+        foreach (var p in _pets) (p.Body, p.Tall) = (s.Body * p.Size, s.Tall * p.Size);
         Move(dt, s);
         foreach (var p in _pets) if (p.Airborne) p.Pose = Pose.Leap;
     }
@@ -163,22 +196,80 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
                 (p.X, p.Y, p.Side, p._perch, p.Airborne, p._placed) = (HomeX(p, s), s.Ground, Side.Floor, default, false, true);
                 Stop(p);
             }
-            if (p.Held) continue;
+            if (p.Held || p.Away) continue;
             if (p.Airborne) Fall(p, dt, s);
             else Stand(p, s);
             if (p._walking && !p.Airborne) Walk(p, dt, s);
         }
+        if (s.Sleepy != _asleep) BedOrBreakfast(s.Sleepy);
+        if (s.Sleepy && !s.Focus)
+        {
+            foreach (var p in _pets)
+                if (!p.Held && !p.Airborne && !p._leaving && !p.Away) { Stop(p); (p.Pose, p.Blanket) = (Pose.Sleep, true); }
+            _wasRaining = s.Raining;
+            return;
+        }
+        bool following = !s.Focus && _pets.Count > 0 && Follow(_pets[0], dt, s);
+        TendGuests(dt, s);
         if (s.Focus || !s.Roam)
         {
+            if (Company == Company.Fetch && !s.Focus) { PlayFetch(dt, s); return; }
             if (Company != Company.None) EndCompany();
-            foreach (var p in _pets) if (!p.Held && !p.Airborne) GoHome(p, s);
+            for (int i = following ? 1 : 0; i < _pets.Count; i++) if (_pets[i] is { Held: false, Airborne: false, Away: false, Guest: false, _leaving: false } p) GoHome(p, s);
             _wasRaining = s.Raining;
             return;
         }
         KeepCompany(dt, s);
         if (Company == Company.None)
             foreach (var p in _pets)
-                if (p.AtEase && (p._rest -= dt) < 0) Wander(p, s);
+                if (p.AtEase && !p.Away && !p.Guest && (p._rest -= dt) < 0)
+                {
+                    if (following && p == _pets[0]) Pace(p, s);
+                    else Wander(p, s);
+                }
+    }
+
+    bool _asleep;
+    /// <summary>Counts up each time everyone wakes, so they can be given a stretch.</summary>
+    public int Mornings { get; private set; }
+
+    void BedOrBreakfast(bool sleepy)
+    {
+        _asleep = sleepy;
+        EndCompany();
+        if (sleepy) return;
+        foreach (var p in _pets) p.Blanket = false;
+        Mornings++;
+    }
+
+    float _followWait;
+
+    /// <summary>Keeps one companion on top of the window the user is working in. False when there is no such place.</summary>
+    bool Follow(Pet p, float dt, in Stage s)
+    {
+        if (s.Favourite == 0 || !p.Can.Leaps || p.Held || p.Away || p._leaving) return false;
+        int at = -1;
+        for (int i = 0; i < s.Ledges.Length; i++)
+            if (s.Ledges[i].Owner == s.Favourite && Fits(p, s.Ledges[i]) && (at < 0 || s.Ledges[i].Right - s.Ledges[i].Left > s.Ledges[at].Right - s.Ledges[at].Left)) at = i;
+        if (at < 0) return false;
+        if (p.Airborne || p._perch.Owner == s.Favourite) { _followWait = 0.5f; return true; }
+        if (Company is Company.Fetch) return true;
+        if ((_followWait -= dt) > 0) return true; // the window may still be on the move
+        var l = s.Ledges[at];
+        float near = Math.Clamp(p.X, l.Left - 260 * s.Scale, l.Right + 260 * s.Scale);
+        if (p._walking && p._target.Owner == l.Owner && MathF.Abs(p._goal - near) < 4) return true;
+        if (Company != Company.None) EndCompany();
+        p._target = l;
+        GoTo(p, near, 190, s);
+        if (!p._walking) Leap(p, s);
+        return true;
+    }
+
+    /// <summary>A few steps along the window, and no further.</summary>
+    void Pace(Pet p, in Stage s)
+    {
+        p._rest = Range(12, 40);
+        if (p._perch.Owner != 0) GoTo(p, Range(p._perch.Left + p.Body * 0.5f, p._perch.Right - p.Body * 0.5f), p.Can.Pace, s);
     }
 
     /// <summary>Keeps feet on whatever they stand on, and notices when it has gone.</summary>
@@ -215,14 +306,15 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         p.Pose = Pose.Leap;
         float before = p.Y;
         p._vy = Math.Min(p._vy + Gravity * s.Scale * dt, 1500 * s.Scale);
-        p.X = Math.Clamp(p.X + p._vx * dt, s.Body / 2, Math.Max(s.Body / 2, s.Width - s.Body / 2));
+        p.X = Math.Clamp(p.X + p._vx * dt, p.Body / 2, Math.Max(p.Body / 2, s.Width - p.Body / 2));
         p.Y += p._vy * dt;
         if (p._vy <= 0) return; // on the way up it passes in front of windows
         int best = -1;
         for (int i = 0; i < s.Ledges.Length; i++)
         {
             var l = s.Ledges[i];
-            if (before <= l.Y + 1 && p.Y >= l.Y && p.X > l.Left && p.X < l.Right && Fits(l, s) && (best < 0 || l.Y < s.Ledges[best].Y)) best = i;
+            if (p._aim.Owner != 0 && l.Owner != p._aim.Owner && p.Y < p._aim.Y + 12 * s.Scale) continue;
+            if (before <= l.Y + 1 && p.Y >= l.Y && p.X > l.Left && p.X < l.Right && Fits(p, l) && (best < 0 || l.Y < s.Ledges[best].Y)) best = i;
         }
         if (best >= 0 && p.Can.Walks) Land(p, s.Ledges[best].Y, s.Ledges[best]);
         else if (p.Y >= s.Ground) Land(p, s.Ground, default);
@@ -230,18 +322,18 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
 
     void Land(Pet p, float y, in Ledge perch)
     {
-        (p.Y, p._perch, p.Airborne, p.Pose, p._vx, p._vy) = (y, perch, false, Pose.Sit, 0, 0);
+        (p.Y, p._perch, p.Airborne, p.Pose, p._vx, p._vy, p._aim) = (y, perch, false, Pose.Sit, 0, 0, default);
         p._rest = Math.Max(p._rest, Range(8, 25));
     }
 
-    static bool Fits(in Ledge l, in Stage s) => l.Right - l.Left > s.Body * 1.4f && l.Y > s.Tall * 1.1f;
+    static bool Fits(Pet p, in Ledge l) => l.Right - l.Left > p.Body * 1.4f && l.Y > p.Tall * 1.1f;
 
     void Walk(Pet p, float dt, in Stage s)
     {
         float step = p._pace * s.Scale * dt;
         p.Stride += dt * Math.Clamp(p._pace / 50, 0.8f, 2.6f);
         p.Pose = Pose.Walk;
-        if (p.Can.ClimbsWalls && p._perch.Owner == 0)
+        if (p.Can.ClimbsWalls && p._perch.Owner == 0 && !p._leaving)
         {
             Crawl(p, step, s);
             return;
@@ -262,13 +354,14 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         }
         p.X = p._goal;
         Stop(p);
-        if (p._target.Owner != 0) Leap(p, s);
+        if (p._leaving) (p._leaving, p.Away) = (false, true);
+        else if (p._target.Owner != 0) Leap(p, s);
     }
 
     /// <summary>Round the edge of the screen: along the floor, up the right wall, back across the top and down the left.</summary>
     static void Crawl(Pet p, float step, in Stage s)
     {
-        float half = s.Body / 2, way = p.FacesRight ? 1 : -1;
+        float half = p.Body / 2, way = p.FacesRight ? 1 : -1;
         p._along -= step;
         switch (p.Side)
         {
@@ -304,7 +397,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
 
     static void GoTo(Pet p, float x, float pace, in Stage s)
     {
-        p._goal = Math.Clamp(x, s.Body / 2, Math.Max(s.Body / 2, s.Width - s.Body / 2));
+        p._goal = Math.Clamp(x, p.Body / 2, Math.Max(p.Body / 2, s.Width - p.Body / 2));
         p._pace = pace;
         p._walking = MathF.Abs(p._goal - p.X) > 2;
         if (!p._walking) return;
@@ -316,7 +409,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
 
     void Wander(Pet p, in Stage s)
     {
-        p._rest = Range(18, 70);
+        p._rest = p.Can.ClimbsWalls ? Range(10, 32) : Range(18, 70);
         if (!p.Can.Walks) return;
         float pick = Next();
         if (p.Can.ClimbsWalls)
@@ -327,14 +420,14 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         }
         if (p._perch.Owner != 0)
         {
-            if (pick < 0.45f) GoTo(p, Range(p._perch.Left + s.Body * 0.5f, p._perch.Right - s.Body * 0.5f), p.Can.Pace, s);
+            if (pick < 0.45f) GoTo(p, Range(p._perch.Left + p.Body * 0.5f, p._perch.Right - p.Body * 0.5f), p.Can.Pace, s);
             else if (pick < 0.7f && FindLeap(p, s)) { }
             else
             {
                 // Down over the nearer end.
                 bool right = p._perch.Right - p.X < p.X - p._perch.Left;
-                if (right ? p._perch.Right > s.Width - s.Body : p._perch.Left < s.Body) right = !right;
-                GoTo(p, right ? p._perch.Right + s.Body * 0.3f : p._perch.Left - s.Body * 0.3f, p.Can.Pace, s);
+                if (right ? p._perch.Right > s.Width - p.Body : p._perch.Left < p.Body) right = !right;
+                GoTo(p, right ? p._perch.Right + p.Body * 0.3f : p._perch.Left - p.Body * 0.3f, p.Can.Pace, s);
             }
             return;
         }
@@ -351,7 +444,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         {
             var l = s.Ledges[(start + i) % s.Ledges.Length];
             float rise = p.Y - l.Y;
-            if (l.Owner == p._perch.Owner || !Fits(l, s) || rise > 560 * s.Scale || rise < -700 * s.Scale || MathF.Abs(rise) < 12 * s.Scale) continue;
+            if (l.Owner == p._perch.Owner || !Fits(p, l) || rise > 560 * s.Scale || rise < -700 * s.Scale || MathF.Abs(rise) < 12 * s.Scale) continue;
             float from = Math.Clamp(p.X, l.Left - 120 * s.Scale, l.Right + 120 * s.Scale);
             if (p._perch.Owner != 0)
             {
@@ -375,12 +468,12 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
             if (s.Ledges[i].Owner == wanted.Owner && MathF.Abs(s.Ledges[i].Y - wanted.Y) < 4 && s.Ledges[i].Left < wanted.Right && s.Ledges[i].Right > wanted.Left) found = i;
         if (found < 0) return; // it moved while we were on our way
         var l = s.Ledges[found];
-        float inset = Math.Min(s.Body * 0.6f, (l.Right - l.Left) / 2);
+        float inset = Math.Min(p.Body * 0.6f, (l.Right - l.Left) / 2);
         float x = Math.Clamp(p.X + Range(-60, 60) * s.Scale, l.Left + inset, l.Right - inset);
         // Just enough height to clear the edge, then the time in the air decides how fast to go sideways.
         float g = Gravity * s.Scale, height = Math.Max(p.Y - l.Y, 0) + 46 * s.Scale, up = MathF.Sqrt(2 * height / g);
         float down = MathF.Sqrt(2 * (height + l.Y - p.Y) / g);
-        (p.Airborne, p._vy, p._vx) = (true, -g * up, (x - p.X) / (up + down));
+        (p.Airborne, p._vy, p._vx, p._aim) = (true, -g * up, (x - p.X) / (up + down), l);
         p._perch = default;
         if (MathF.Abs(x - p.X) > 4) p.FacesRight = x > p.X;
     }
@@ -393,8 +486,8 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         if (p._perch.Owner != 0 || p.Side != Side.Floor)
         {
             (p._perch, p.Side) = (default, Side.Floor);
-            p.X = Math.Clamp(p.X, s.Body / 2, Math.Max(s.Body / 2, s.Width - s.Body / 2));
-            (p.Airborne, p._vx, p._vy, p._walking) = (true, 0, 0, false);
+            p.X = Math.Clamp(p.X, p.Body / 2, Math.Max(p.Body / 2, s.Width - p.Body / 2));
+            (p.Airborne, p._vx, p._vy, p._walking, p._aim) = (true, 0, 0, false, new(-1, 0, 0, s.Ground)); // all the way down
         }
         else if (MathF.Abs(p.X - HomeX(p, s)) > 3)
         {
@@ -409,6 +502,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
     {
         bool rainBegan = s.Raining && !_wasRaining;
         _wasRaining = s.Raining;
+        if (Company == Company.Fetch) { PlayFetch(dt, s); return; }
         if (_pets.Count < 2) return;
         if (rainBegan && Company != Company.Huddle && Umbrella() is { } frog) Begin(Company.Huddle, frog, s);
 
@@ -426,8 +520,8 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
                 return;
             case Company.Nap:
                 bool settled = true;
-                foreach (var p in _pets) settled &= !p.Moving;
-                if (settled) foreach (var p in _pets) if (p._perch.Owner == 0 && p.Side == Side.Floor) p.Pose = Pose.Sleep;
+                foreach (var p in _pets) settled &= !p.Moving || p.Away || p.Guest;
+                if (settled) foreach (var p in _pets) if (OnTaskbar(p)) p.Pose = Pose.Sleep;
                 if ((_companyLeft -= dt) < 0) EndCompany();
                 return;
             case Company.Tag:
@@ -442,7 +536,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         return null;
     }
 
-    static bool OnTaskbar(Pet p) => !p.Held && !p.Airborne && p._perch.Owner == 0 && p.Side == Side.Floor;
+    static bool OnTaskbar(Pet p) => !p.Away && !p.Guest && !p._leaving && !p.Held && !p.Airborne && p._perch.Owner == 0 && p.Side == Side.Floor;
 
     /// <summary>Everyone who can walks over to <paramref name="middle"/> and settles on either side.</summary>
     void Begin(Company what, Pet middle, in Stage s)
@@ -451,16 +545,16 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         foreach (var p in _pets) if (p.Pose == Pose.Sleep) p.Pose = Pose.Sit;
         Stop(middle);
         middle._target = default;
-        float close = s.Body * (what == Company.Huddle ? 0.5f : 0.68f);
         // With room on one side only, the second guest sits further along rather than off the screen.
         int placed = 0;
         foreach (var p in _pets)
         {
             if (p == middle || !p.Can.Walks || !OnTaskbar(p)) continue;
             p._target = default;
+            float close = (middle.Body + p.Body) / 2 * (what == Company.Huddle ? 0.5f : 0.68f);
             float side = placed == 0 ? (p.X < middle.X ? -1 : 1) : _firstSide * -1;
             float x = middle.X + side * close;
-            if (x < s.Body / 2 || x > s.Width - s.Body / 2) x = middle.X - side * close * (placed + 1);
+            if (x < p.Body / 2 || x > s.Width - p.Body / 2) x = middle.X - side * close * (placed + 1);
             if (placed++ == 0) _firstSide = side;
             GoTo(p, x, p.Can.Pace * (what == Company.Huddle ? 1.6f : 1), s);
         }
@@ -506,7 +600,7 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         if (_companyLeft < 0 || _tags >= 3 || _runner >= _pets.Count || _chaser >= _pets.Count) { EndCompany(); return; }
         Pet it = _pets[_chaser], away = _pets[_runner];
         if (!OnTaskbar(it) || !OnTaskbar(away)) { EndCompany(); return; }
-        float gap = MathF.Abs(it.X - away.X);
+        float gap = MathF.Abs(it.X - away.X), body = (it.Body + away.Body) / 2;
         if (!away._walking)
         {
             // Run for the side with more room.
@@ -514,13 +608,13 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
             GoTo(away, right ? Math.Min(s.Width, away.X + Range(0.25f, 0.45f) * s.Width) : Math.Max(0, away.X - Range(0.25f, 0.45f) * s.Width), 165, s);
         }
         GoTo(it, away.X, 205, s);
-        if (gap > s.Body * 0.55f) return;
+        if (gap > body * 0.55f) return;
         // Got you! Now you are it, and I run on.
         (_chaser, _runner) = (_runner, _chaser);
         _tags++;
         Stop(it);
         Stop(away);
-        it.X += (it.X < away.X ? -1 : 1) * Math.Max(0, s.Body * 0.62f - gap);
+        it.X += (it.X < away.X ? -1 : 1) * Math.Max(0, body * 0.62f - gap);
         GoTo(it, it.X < away.X ? it.X - 0.35f * s.Width : it.X + 0.35f * s.Width, 185, s);
     }
 
@@ -532,14 +626,130 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
         else if (what == Company.Tag) StartTag(s);
     }
 
+    // ---------------------------------------------------------------- fetch
+
+    float _ball;
+    bool _ballReady;
+
+    /// <summary>Something to chase is at <paramref name="x"/>. Call again as it moves. False when nobody feels like it.</summary>
+    public bool Fetch(float x, bool catchable)
+    {
+        (_ball, _ballReady) = (x, catchable);
+        if (Company == Company.Fetch) return true;
+        bool any = false;
+        foreach (var p in _pets) any |= p.Can.Plays && OnTaskbar(p) && p.Pose != Pose.Sleep;
+        if (!any || _asleep) return false;
+        EndCompany();
+        (Company, _companyLeft) = (Company.Fetch, 14);
+        return true;
+    }
+
+    /// <summary>Whoever reached the ball first. Reading it clears it.</summary>
+    public Pet? TakeCatcher()
+    {
+        var caught = _catcher;
+        _catcher = null;
+        return caught;
+    }
+
+    Pet? _catcher;
+
+    public void StopFetch() { if (Company == Company.Fetch) EndCompany(); }
+
+    void PlayFetch(float dt, in Stage s)
+    {
+        if ((_companyLeft -= dt) < 0) { EndCompany(); return; }
+        foreach (var p in _pets)
+        {
+            if (!p.Can.Plays || !OnTaskbar(p)) continue;
+            if (_ballReady && MathF.Abs(p.X - _ball) < p.Body * 0.5f)
+            {
+                _catcher = p;
+                EndCompany();
+                return;
+            }
+            GoTo(p, _ball, 215 + 12 * p.Can.Pace / 60, s);
+        }
+    }
+
+    // ---------------------------------------------------------------- visits
+
+    /// <summary>Someone who could go and see a friend: awake, on the taskbar and able to walk.</summary>
+    public Pet? Traveller()
+    {
+        foreach (var p in _pets) if (p.Can.Walks && OnTaskbar(p) && Enum.TryParse<CompanionKind>(p.Id, out _)) return p;
+        return null;
+    }
+
+    /// <summary>Walks off the nearer side of the screen, and is then <see cref="Pet.Away"/>.</summary>
+    public void Depart(Pet p, in Stage s)
+    {
+        EndCompany();
+        p._target = default;
+        p._perch = default;
+        bool right = p.X > s.Width / 2;
+        (p._goal, p._pace, p._walking, p._leaving, p.FacesRight, p.Pose) = (right ? s.Width + p.Body : -p.Body, p.Can.Pace * 1.5f, true, true, right, Pose.Walk);
+    }
+
+    /// <summary>Back in from the side it left by.</summary>
+    public void Return(Pet p, in Stage s)
+    {
+        if (!p.Away && !p._leaving) return;
+        (p.Away, p._leaving, p.Y, p.Side, p._perch) = (false, false, s.Ground, Side.Floor, default);
+        GoTo(p, HomeX(p, s), p.Can.Pace * 1.4f, s);
+    }
+
+    /// <summary>A friend's companion comes in from the side. False when there is already one here.</summary>
+    public bool Welcome(CompanionKind kind, float size, in Stage s)
+    {
+        foreach (var p in _pets) if (p.Guest) return false;
+        var can = Talents.Of(kind);
+        bool right = Next() < 0.5f;
+        var guest = new Pet { Id = kind.ToString(), Can = can, Size = size, Guest = true, Body = s.Body * size, Tall = s.Tall * size, _placed = true, _stay = Range(50, 90) };
+        (guest.X, guest.Y) = (right ? s.Width + guest.Body : -guest.Body, s.Ground);
+        _pets.Add(guest);
+        // Go and stand next to somebody, or find a nice spot alone.
+        float to = s.Width * (right ? 0.7f : 0.3f);
+        foreach (var p in _pets) if (!p.Guest && OnTaskbar(p)) { to = p.X + (right ? 1 : -1) * (p.Body + guest.Body) * 0.55f; break; }
+        GoTo(guest, to, Math.Max(55, can.Pace), s);
+        return true;
+    }
+
+    public Pet? GuestHere => _pets.Find(p => p.Guest);
+    /// <summary>True once, when the guest has gone out of the door.</summary>
+    public bool TakeGuestLeft()
+    {
+        bool left = _guestLeft;
+        _guestLeft = false;
+        return left;
+    }
+
+    bool _guestLeft;
+
+    void TendGuests(float dt, in Stage s)
+    {
+        for (int i = _pets.Count - 1; i >= 0; i--)
+        {
+            var p = _pets[i];
+            if (!p.Guest) continue;
+            if (p.Away)
+            {
+                _pets.RemoveAt(i);
+                _guestLeft = true;
+            }
+            else if (!p._leaving && !p.Held && !p.Airborne && !p._walking && (p._stay -= dt) < 0) Depart(p, s);
+        }
+    }
+
     void EndCompany()
     {
         Company = Company.None;
         _untilCompany = Range(70, 200);
         foreach (var p in _pets)
         {
-            Stop(p);
             if (p.Pose == Pose.Sleep) p.Pose = Pose.Sit;
+            if (p._leaving || p.Guest || p.Away) continue; // they have somewhere to be
+            Stop(p);
             p._rest = Range(6, 40);
         }
     }

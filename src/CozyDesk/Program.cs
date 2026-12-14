@@ -29,7 +29,7 @@ static class Program
             uint engineId = Native.ProcessOf(engine);
             Native.AllowSetForegroundWindow(uint.MaxValue);
             if (engine != 0 && focus >= 0 && !quit) Native.PostMessageW(engine, Ipc.Command, Ipc.Focus, minutes);
-            else if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Has("--sweep") ? Ipc.Sweep : Has("--visit") ? Ipc.Visit : Ipc.OpenSettings, 0);
+            else if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Has("--sweep") ? Ipc.Sweep : Has("--visit") ? Ipc.Visit : Has("--gust") ? Ipc.Gust : Has("--send") ? Ipc.SendVisit : Has("--play") ? Ipc.Play : Ipc.OpenSettings, 0);
             single.Dispose(); // so a new copy can start the moment the old one is gone
             if (quit) Native.WaitForProcess(engineId, 8000); // an upgrade is about to replace the file
             return 0;

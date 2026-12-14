@@ -48,17 +48,17 @@ public sealed class AutoPauseTests
     }
 
     [Fact]
-    public void Ramp_rises_over_the_set_time_and_falls_quickly()
+    public void Ramp_rises_over_the_set_time_and_fades_calmly()
     {
         var r = new Ramp();
         Assert.True(r.IsOff);
-        for (int i = 0; i < 50; i++) r.Update(0.1, true, 10);
-        Assert.InRange(r.Value, 0.45f, 0.55f);
-        for (int i = 0; i < 51; i++) r.Update(0.1, true, 10);
-        Assert.Equal(1, r.Value, 3);
-        for (int i = 0; i < 9; i++) r.Update(0.1, false, 10);
+        for (int i = 0; i < 20; i++) r.Update(0.1, true, 4);
+        Assert.InRange(r.Value, 0.4f, 0.6f);
+        for (int i = 0; i < 25; i++) r.Update(0.1, true, 4);
+        Assert.Equal(1, r.Value);
+        for (int i = 0; i < 13; i++) r.Update(0.1, false, 4);
         Assert.True(r.IsOff);
-        r.Update(0.01, true, 0);
+        r.Update(0.1, true, 0);
         Assert.Equal(1, r.Value);
     }
 }

@@ -290,7 +290,7 @@ public sealed class PackTests : IDisposable
     public void One_companion_becomes_the_first_of_several()
     {
         var old = CozyConfig.FromJson("""{"version":2,"companion":{"kind":"Fox","position":0.31,"size":2}}""");
-        Assert.Equal([new PetSpot { Id = "Fox", Position = 0.31 }], old.Companion.Pets);
+        Assert.Equal([new PetSpot { Id = "Fox", Position = 0.31, Size = 2 }], old.Companion.Pets);
         Assert.Equal((2.0, true), (old.Companion.Size, old.Companion.Roam));
         // Flyers used to replace the one on the taskbar, so it does not suddenly come back.
         Assert.Empty(CozyConfig.FromJson("""{"version":2,"companion":{"kind":"Fox"},"friends":{"bee":true}}""").Companion.Pets);

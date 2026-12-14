@@ -251,7 +251,7 @@ public static class CompanionArt
 
     /// <summary>Draws one animation step.</summary>
     /// <param name="pettedAt">Tick of the last click, for the floating heart. Use a large negative number for never.</param>
-    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false, bool eyesShut = false, bool awake = false, bool asleep = false)
+    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false, bool eyesShut = false, bool awake = false, bool asleep = false, bool heart = true)
     {
         pixels[..(Width * Height)].Clear();
         bool petted = tick - pettedAt is >= 0 and < HeartTicks;
@@ -301,7 +301,7 @@ public static class CompanionArt
                 break;
         }
         if (asleep && kind is (CompanionKind.Frog or CompanionKind.Capybara or CompanionKind.Mug)) Snore(pixels, tick, 13);
-        if (petted) Heart(pixels, tick - pettedAt);
+        if (petted && heart) Heart(pixels, tick - pettedAt);
     }
 
     /// <summary>A leaf held overhead, which only ever happens in the rain.</summary>

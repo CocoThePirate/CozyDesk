@@ -8,7 +8,7 @@ namespace CozyDesk.Core;
 public static class ShareCode
 {
     public const string Prefix = "cozy://";
-    const byte Format = 1;
+    const byte Format = 2;
     const int SceneBytes = 10;
 
     public static string Write(CozyConfig config)
@@ -25,7 +25,7 @@ public static class ShareCode
             (byte)((f.Butterfly ? 1 : 0) | (f.Bee ? 2 : 0) | (f.Bird ? 4 : 0) | pets.Count << 4),
         };
         if (f.Any) bytes.AddRange([Byte(f.AreaX * 200), Byte(f.AreaY * 200), Byte(f.AreaSize * 200)]);
-        foreach (var p in pets) bytes.AddRange([(byte)Enum.Parse<CompanionKind>(p.Id), Byte(p.Position * 250)]);
+        foreach (var p in pets) bytes.AddRange([(byte)Enum.Parse<CompanionKind>(p.Id), Byte(p.Position * 250), Byte(p.Size * 20)]);
         bytes.Add(Check(bytes));
         return Prefix + Convert.ToBase64String([.. bytes]).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
@@ -44,12 +44,12 @@ public static class ShareCode
         byte[] b;
         try { b = Convert.FromBase64String(code.PadRight((code.Length + 3) / 4 * 4, '=')); }
         catch (FormatException) { return null; }
-        if (b.Length < SceneBytes + 3 || b[0] != Format || Check(b.AsSpan(..^1)) != b[^1]) return null;
+        if (b.Length < SceneBytes + 3 || b[0] is not (1 or Format) || Check(b.AsSpan(..^1)) != b[^1]) return null;
 
         var flags = b[9];
         bool any = (b[11] & 7) != 0;
-        int pets = b[11] >> 4, next = 12 + (any ? 3 : 0);
-        if (b.Length != next + pets * 2 + 1 || pets > Troupe.Max) return null;
+        int pets = b[11] >> 4, next = 12 + (any ? 3 : 0), each = b[0] == 1 ? 2 : 3; // 1.6 had one size for everybody
+        if (b.Length != next + pets * each + 1 || pets > Troupe.Max) return null;
 
         var config = CozyConfig.FromJson(current.ToJson()); // a deep copy
         config.Scene = new()
@@ -65,8 +65,11 @@ public static class ShareCode
         {
             config.Companion.Pets.Clear();
             for (int i = 0; i < pets; i++)
-                if (Enum.IsDefined((CompanionKind)b[next + i * 2]))
-                    config.Companion.Pets.Add(new() { Id = ((CompanionKind)b[next + i * 2]).ToString(), Position = b[next + i * 2 + 1] / 250.0 });
+            {
+                int at_ = next + i * each;
+                if (Enum.IsDefined((CompanionKind)b[at_]))
+                    config.Companion.Pets.Add(new() { Id = ((CompanionKind)b[at_]).ToString(), Position = b[at_ + 1] / 250.0, Size = b[each == 3 ? at_ + 2 : 10] / 20.0 });
+            }
         }
         return config.Sanitize();
     }

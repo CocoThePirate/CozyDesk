@@ -68,7 +68,7 @@ Comments and trailing commas are allowed. Only `name`, the frame size and a pict
 | `idle` | Sitting. Used for anything you leave out |
 | `walk` | On the move |
 | `jump` | In the air. Falls back to `walk` |
-| `sleep` | Napping next to a friend |
+| `sleep` | Napping next to a friend, or while you are away |
 | `focus` | During a focus session. Without it, your companion is given a book or a laptop |
 | `happy` | Petted. Without it, a heart appears |
 | anything else | A **trick**, played once every minute or two |

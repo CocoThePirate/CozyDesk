@@ -75,6 +75,8 @@ public sealed record PetSpot
     public string Id { get; set; } = nameof(CompanionKind.Cat);
     /// <summary>0 (left end of the taskbar) to 1 (right end).</summary>
     public double Position { get; set; } = 0.82;
+    /// <summary>Multiplier, 1 to 4.</summary>
+    public double Size { get; set; } = 1;
 }
 
 public sealed record Companion
@@ -82,7 +84,7 @@ public sealed record Companion
     public bool Visible { get; set; } = true;
     /// <summary>Up to three, in the order they were chosen. May be empty when there are flyers instead.</summary>
     public List<PetSpot> Pets { get; set; } = [new()];
-    /// <summary>Multiplier, 1 to 4.</summary>
+    /// <summary>Size of the flyers, 1 to 4. The others each have their own.</summary>
     public double Size { get; set; } = 1;
     /// <summary>Redraw with more pixels when large, instead of enlarging the small sprite.</summary>
     public bool Detailed { get; set; } = true;
@@ -90,6 +92,14 @@ public sealed record Companion
     public bool Antics { get; set; } = true;
     /// <summary>Let them walk about, climb low windows and play together.</summary>
     public bool Roam { get; set; } = true;
+    /// <summary>The first companion keeps to the window in use.</summary>
+    public bool Follow { get; set; }
+    /// <summary>Small picture bubbles: a heart, a note, a snowflake.</summary>
+    public bool Emotes { get; set; } = true;
+    /// <summary>Holding Ctrl and Shift over the taskbar's edge scoops up something to throw.</summary>
+    public bool Toss { get; set; } = true;
+    /// <summary>Minutes without keyboard or mouse before they go to sleep, 1 to 60. 0 turns it off.</summary>
+    public int SleepyMinutes { get; set; } = 5;
 
     /// <summary>The best empty spot for a newcomer.</summary>
     public double FreeSpot()
@@ -102,11 +112,13 @@ public sealed record Companion
     public void Sanitize()
     {
         Size = Limits.Clamp(Size, 1, 4, 1);
+        SleepyMinutes = Math.Clamp(SleepyMinutes, 0, 60);
         Pets ??= [];
         Pets.RemoveAll(p => p?.Id is null);
         foreach (var p in Pets)
         {
             p.Position = Limits.Clamp(p.Position, 0, 1, 0.82);
+            p.Size = Limits.Clamp(p.Size, 1, 4, 1);
             if (!p.Id.StartsWith(Pack.IdPrefix, StringComparison.Ordinal))
                 p.Id = Enum.TryParse<CompanionKind>(p.Id, true, out var kind) && Enum.IsDefined(kind) ? kind.ToString() : "";
         }
@@ -188,9 +200,52 @@ public sealed record FlyingFriends
     }
 }
 
+/// <summary>What one of the other monitors shows.</summary>
+public sealed record ScreenScene
+{
+    public string Monitor { get; set; } = "";
+    /// <summary>False leaves that screen empty.</summary>
+    public bool On { get; set; } = true;
+    /// <summary>The name of the preset it came from, for the settings window.</summary>
+    public string Name { get; set; } = "";
+    /// <summary>Its own weather, or null for the same as the main one.</summary>
+    public Scene? Scene { get; set; }
+
+    /// <summary>What another monitor should show, or null for nothing.</summary>
+    /// <param name="own">The entry for that monitor, if it has one.</param>
+    /// <param name="main">What the chosen screen is showing.</param>
+    public static Scene? SceneFor(ScreenScene? own, bool allMonitors, Scene main) =>
+        own is null ? allMonitors ? main : null : !own.On ? null : own.Scene ?? main;
+}
+
+/// <summary>Visiting a friend's desktop on the same network. Off until the user makes or enters a room.</summary>
+public sealed record FriendLink
+{
+    public bool Enabled { get; set; }
+    /// <summary>The shared secret. Both sides need the same one.</summary>
+    public string Room { get; set; } = "";
+    /// <summary>What the friend sees. Empty shows "a friend"; the Windows user name is never used.</summary>
+    public string Name { get; set; } = "";
+    /// <summary>For a friend who is not on this network but can be reached directly, such as over a VPN.</summary>
+    public string Address { get; set; } = "";
+    /// <summary>Let companions come and go by themselves.</summary>
+    public bool Visits { get; set; } = true;
+
+    [JsonIgnore] public bool Active => Enabled && LinkSeal.IsGoodRoom(Room);
+
+    public void Sanitize()
+    {
+        Room = (Room ?? "").Trim();
+        if (Room.Length > 80) Room = Room[..80];
+        Name = LinkSeal.CleanName(Name);
+        Address = (Address ?? "").Trim();
+        if (Address.Length > 120) Address = "";
+    }
+}
+
 public sealed record CozyConfig
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public int Version { get; set; } = CurrentVersion;
     public bool Enabled { get; set; } = true;
@@ -213,6 +268,13 @@ public sealed record CozyConfig
     public Companion Companion { get; set; } = new();
     public SeasonalVisitors Visitors { get; set; } = new();
     public FlyingFriends Friends { get; set; } = new();
+    public FriendLink Link { get; set; } = new();
+    /// <summary>Monitors with something of their own. The rest follow <see cref="AllMonitors"/>.</summary>
+    public List<ScreenScene> Screens { get; set; } = [];
+    /// <summary>Keep a clear space around the mouse pointer.</summary>
+    public bool ReadingBubble { get; set; }
+    /// <summary>Leave the weather and companions out of screenshots, recordings and shared screens.</summary>
+    public bool HideFromCapture { get; set; }
     public Sound Sound { get; set; } = new();
     /// <summary>A soft chime when a focus session or its break ends, even with ambient sound off.</summary>
     public bool FocusChime { get; set; } = true;
@@ -239,6 +301,12 @@ public sealed record CozyConfig
         Visitors.Sanitize();
         Friends ??= new();
         Friends.Sanitize();
+        Link ??= new();
+        Link.Sanitize();
+        Screens ??= [];
+        Screens.RemoveAll(s => s is null || string.IsNullOrWhiteSpace(s.Monitor));
+        foreach (var s in Screens) { s.Name ??= ""; s.Scene?.Sanitize(); }
+        if (Screens.Count > 16) Screens.RemoveRange(16, Screens.Count - 16);
         if (Companion.Pets.Count == 0 && !Friends.Any) Companion.Pets.Add(new());
         Sound ??= new();
         Sound.Volume = Limits.Clamp(Sound.Volume, 0, 100, 40);
@@ -277,7 +345,15 @@ public static class ConfigMigrations
         int version = root["version"] is JsonValue v && v.TryGetValue(out int n) ? n : 1;
         if (version < 2) V1ToV2(root);
         if (version < 3) V2ToV3(root);
+        if (version < 4) V3ToV4(root);
         root["version"] = CozyConfig.CurrentVersion;
+    }
+
+    // v3 had one size for everybody.
+    static void V3ToV4(JsonObject root)
+    {
+        if (root["companion"] is not JsonObject companion || companion["pets"] is not JsonArray pets || Number(companion["size"]) is not { } size) return;
+        foreach (var pet in pets) if (pet is JsonObject p && p["size"] is null) p["size"] = size;
     }
 
     // v2 had a single companion, with its kind and position directly on it.
@@ -341,6 +417,10 @@ public sealed record EngineStatus
     public string Local { get; set; } = "";
     /// <summary>The focus session in words. Empty when there is none.</summary>
     public string Focus { get; set; } = "";
+    /// <summary>The link to a friend in words, and how many are connected.</summary>
+    public string Link { get; set; } = "";
+    public int Friends { get; set; }
+    public bool Play { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

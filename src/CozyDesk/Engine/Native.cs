@@ -126,6 +126,9 @@ static unsafe partial class Native
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsIconic(nint h);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsHungAppWindow(nint h);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetWindowDisplayAffinity(nint h, uint* affinity);
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetWindowDisplayAffinity(nint h, uint affinity);
+    [LibraryImport("user32")] public static partial short GetAsyncKeyState(int key);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool PrintWindow(nint h, nint dc, uint flags);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetLastInputInfo(uint* info);
     [LibraryImport("dwmapi")] public static partial int DwmGetWindowAttribute(nint h, int attribute, int* value, int size);
@@ -234,7 +237,11 @@ static class Ipc
     public const uint Command = Native.WM_APP + 1;
     public const nint OpenSettings = 1, Toggle = 2, Quit = 3, Sweep = 4, Visit = 5, Reload = 6,
         /// <summary>With the minutes as the second value, or 0 to stop.</summary>
-        Focus = 7;
+        Focus = 7,
+        /// <summary>Sends a gust to a friend, or a companion to see them.</summary>
+        Gust = 8, SendVisit = 9,
+        /// <summary>Switches play mode on or off.</summary>
+        Play = 10;
     // WM_COPYDATA kinds.
     public const int Hello = 1, ApplyConfig = 2, Status = 3;
 }
