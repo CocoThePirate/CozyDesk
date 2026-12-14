@@ -43,7 +43,7 @@ static class Dock
         double shown = height - (OperatingSystem.IsMacOSVersionAtLeast(26) ? 20.7 : 17.7);
         if (shown > tile - 2) shown = tile;
         float width = (float)Width(shown, icons, lines) + nudge * 2, left = ((float)frame.W - width) / 2;
-        return new(true, Math.Max(0, left), Math.Min((float)frame.W, left + width), height - 1, tile, icons);
+        return new(true, Math.Max(0, left), Math.Min((float)frame.W, left + width), height - 2, tile, icons);
     }
 
     /// <summary>Measured on macOS 15 and 26, at icon sizes from 24 to 48 and with one and two dividing lines.</summary>

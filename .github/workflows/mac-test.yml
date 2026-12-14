@@ -3,6 +3,7 @@ name: Mac test app
 on:
   push:
     branches: [mac-test]
+    paths-ignore: ["mac-test/**"] # the finished download and its instructions
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,7 @@ jobs:
       matrix:
         os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4

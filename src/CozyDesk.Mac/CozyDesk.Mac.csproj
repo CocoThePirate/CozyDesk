@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- An experiment: see README.md in this folder. Built by .github/workflows/mac-test.yml. -->
+  <!-- An experiment: see mac-test/README.md. Built by .github/workflows/mac-test.yml. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

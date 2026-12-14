@@ -14,4 +14,5 @@ cp LICENSE "$app/Contents/Resources/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ditto -c -k --keepParent "$app" "$out/CozyDesk-Mac-Test.zip"
+vtool -show-build "$app/Contents/MacOS/CozyDeskMacTest" | grep -E "minos|platform" # the oldest macOS it can run on
 ls -l "$out" "$app/Contents/MacOS"
