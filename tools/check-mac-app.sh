@@ -26,4 +26,5 @@ for tile in 30 48 24+app; do
   wait $app || { echo "The app failed with code $?"; bad=1; }
   cat "$shots/report-$tile.txt"
 done
+echo "=== without drawing anything"; "$run" --report 10 --still | grep Speed
 exit $bad

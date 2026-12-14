@@ -40,7 +40,8 @@ static class Dock
         float height = (float)(free.Y - frame.Y);
         if (height < 12) return new(false, 0, (float)frame.W, 0, tile, icons); // hidden, or at the side
         // A crowded Dock shrinks its icons to fit, which shows in its height: that is the icons plus a fixed margin.
-        double shown = Math.Min(tile, height - (OperatingSystem.IsMacOSVersionAtLeast(26) ? 20.7 : 17.7));
+        double shown = height - (OperatingSystem.IsMacOSVersionAtLeast(26) ? 20.7 : 17.7);
+        if (shown > tile - 2) shown = tile;
         float width = (float)Width(shown, icons, lines) + nudge * 2, left = ((float)frame.W - width) / 2;
         return new(true, Math.Max(0, left), Math.Min((float)frame.W, left + width), height - 1, tile, icons);
     }

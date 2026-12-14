@@ -29,7 +29,7 @@ static unsafe class Program
     static double _density = 2;
     static Dock.Place _dock;
     static float _nudge, _clock;
-    static bool _paused, _placed;
+    static bool _paused, _placed, _still;
     static (PetLook, IdleAct, int) _drawn;
 
     static readonly Stopwatch Time = Stopwatch.StartNew();
@@ -39,7 +39,9 @@ static unsafe class Program
     static void Main(string[] args)
     {
         // "--report 20" prints the test report after 20 seconds and quits; the build uses it to check itself.
-        if (args is ["--report", var seconds]) _reportAfter = int.Parse(seconds, CultureInfo.InvariantCulture);
+        // "--still" leaves out the drawing, to tell a slow screen from a slow timer.
+        if (args is ["--report", var seconds, ..]) _reportAfter = int.Parse(seconds, CultureInfo.InvariantCulture);
+        _still = args.Contains("--still");
 
         // Nothing else in here pulls these in, and a class cannot be found before its framework is loaded.
         NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit");
@@ -264,7 +266,7 @@ static unsafe class Program
         if (now - _looked > 1) { _looked = now; Look(); }
         // Nothing to do while the screen is off, or something full-screen is in front.
         bool seen = !_paused && CGDisplayIsAsleep(CGMainDisplayID()) == 0 && (Send(_window, Sel("occlusionState")) & 2) != 0;
-        if (seen) Draw(now, dt);
+        if (seen && !_still) Draw(now, dt);
         _drawing += Time.Elapsed.TotalSeconds - now;
         if (!seen || now < 3) StartMeasuring(now);
         else { _frames++; _worst = Math.Max(_worst, dt); }
