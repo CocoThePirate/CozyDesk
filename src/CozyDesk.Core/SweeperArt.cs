@@ -5,11 +5,13 @@ public enum Sweeper : byte { Tractor, Raker }
 /// <summary>The little snow tractor and the fellow with the rake. Both face right with their feet on the bottom edge.</summary>
 public static class SweeperArt
 {
-    public const int Frames = 8, Width = 84, Height = 66;
-    /// <summary>Design pixels per art pixel.</summary>
-    public const float PixelSize = 1.5f;
+    public const int Frames = 8, Width = 42, Height = 33;
+    /// <summary>Design pixels per art pixel: the same as the companions, so they belong to one picture.</summary>
+    public const float PixelSize = 3;
+    /// <summary>Art pixels per drawing unit. The shapes below are laid out on an 84 by 66 sheet.</summary>
+    const float Grid = 0.5f;
     /// <summary>Where the plow or rake meets the ground, in art pixels from the left.</summary>
-    public const int Blade = 78;
+    public const int Blade = 39;
 
     const uint Ink = 0xFF33262B;
     static readonly Tones Red = new(0xFF9C2F2B, 0xFFCB4438, 0xFFE2624A, 0xFFF58B68);
@@ -31,7 +33,7 @@ public static class SweeperArt
         Span<byte> parts = stackalloc byte[Width * Height];
         parts.Clear();
         pixels[..(Width * Height)].Clear();
-        var p = new PixelPainter(pixels, parts, Width, Height, 1);
+        var p = new PixelPainter(pixels, parts, Width, Height, Grid);
         if (who == Sweeper.Tractor) Tractor(p, frame);
         else Raker(p, frame);
     }
@@ -39,7 +41,7 @@ public static class SweeperArt
     static void Tractor(PixelPainter p, int frame)
     {
         const byte plow = 1, chassis = 2, cab = 3, hood = 4, rear = 5, front = 6;
-        float bob = frame / 2 % 2, turn = frame * MathF.Tau / 5 / Frames;
+        float bob = frame / 4 * 2, turn = frame * MathF.Tau / 5 / Frames;
 
         p.Line(plow, Steel, 56, 52, 72, 50, 1.6f);
         p.Line(plow, Steel, 56, 44 + bob, 71, 42, 1.2f);
@@ -78,6 +80,28 @@ public static class SweeperArt
         }
     }
 
+    /// <summary>The bunch of balloons that carries a sweeper from window to window, its ropes ending at the bottom edge.</summary>
+    public static void ComposeBalloons(Span<uint> pixels)
+    {
+        Span<byte> parts = stackalloc byte[Width * Height];
+        parts.Clear();
+        pixels[..(Width * Height)].Clear();
+        var p = new PixelPainter(pixels, parts, Width, Height, Grid);
+        foreach (var (x, y) in (ReadOnlySpan<(float, float)>)[(28, 24), (56, 24), (42, 16)]) p.Line(255, 0xFFEFE6DA, x, y + 14, 42, 65, 0.4f);
+        Balloon(p, 1, 28, 24, Wool);
+        Balloon(p, 2, 56, 24, Yellow);
+        Balloon(p, 3, 42, 16, Red);
+        p.SeparateParts();
+        p.Outline(Ink);
+
+        static void Balloon(PixelPainter p, byte part, float x, float y, in Tones tones)
+        {
+            p.Triangle(part, tones, x - 2, y + 16, x + 2, y + 16, x, y + 12);
+            p.Ellipse(part, tones, x, y, 11, 13.5f);
+            p.Ellipse(0, 0xFFFFFFFF, x - 4.5f, y - 6, 1.6f, 2.8f, 0.5f, part);
+        }
+    }
+
     static void Wheel(PixelPainter p, byte part, float x, float y, float r, float turn)
     {
         const int spokes = 5; // the turn covers one spoke in eight frames, so the loop is seamless
@@ -100,7 +124,7 @@ public static class SweeperArt
     {
         const byte backArm = 1, backLeg = 2, frontLeg = 3, body = 4, head = 5, rake = 6, frontArm = 7;
         var (swing, stride) = MathF.SinCos(frame * MathF.Tau / Frames);
-        float push = swing * 2, y = -MathF.Abs(stride) * 1.6f;
+        float push = swing * 2, y = MathF.Abs(stride) > 0.6f ? -2 : 0; // whole art pixels, or the face would shimmer
 
         p.Curve(backArm, Wool, 31, 34 + y, 37, 41 + y, 45 + push, 40 + y, 3, 2.4f);
         Leg(p, backLeg, -swing, -stride, y);

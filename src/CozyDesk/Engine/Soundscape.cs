@@ -12,7 +12,7 @@ sealed unsafe partial class Soundscape : IDisposable
     const int SampleRate = 32000, FramesPerBuffer = SampleRate / 10, BufferCount = 3, BufferBytes = FramesPerBuffer * 4;
 
     volatile Sound _sound = new();
-    volatile bool _audible;
+    volatile bool _audible, _hoot;
     Thread? _thread;
 
     public void Set(Sound sound, bool allowed)
@@ -25,6 +25,9 @@ sealed unsafe partial class Soundscape : IDisposable
             _thread.Start();
         }
     }
+
+    /// <summary>One owl call, if sound is on at all.</summary>
+    public void Hoot() => _hoot = _audible;
 
     void Play()
     {
@@ -52,6 +55,7 @@ sealed unsafe partial class Soundscape : IDisposable
                 if ((headers[i].Flags & WHDR_DONE) == 0) continue;
                 bool audible = _audible;
                 silentBuffers = audible ? 0 : silentBuffers + 1;
+                if (_hoot) { _hoot = false; synth.Hoot(); }
                 synth.Fill(new Span<short>(headers[i].Data, BufferBytes / 2), _sound, audible);
                 headers[i].Flags &= ~WHDR_DONE;
                 failed |= waveOutWrite(device, &headers[i], (uint)sizeof(WAVEHDR)) != 0;

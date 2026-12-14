@@ -15,7 +15,10 @@ sealed unsafe class CompanionWindow : IDisposable
     static CompanionWindow? s_instance;
 
     readonly nint _hwnd;
-    uint[] _art = [], _drawn = [];
+    uint[] _art = [], _drawn = [], _scratch = [];
+    readonly IdleActs _acts = new();
+    int _seat, _lift;
+    bool _turned, _mirrored;
     nint _dc, _bitmap, _oldBitmap;
     uint* _bits;
     int _pixel, _columns, _rows;
@@ -29,6 +32,9 @@ sealed unsafe class CompanionWindow : IDisposable
     public Action<double>? Moved;
     public Action? HideRequested;
     public bool Visible { get; private set; }
+    public Action? Hooted;
+    /// <summary>Middle of the companion on the desktop.</summary>
+    public int CentreX => _x + PixelWidth / 2;
 
     public CompanionWindow()
     {
@@ -61,7 +67,20 @@ sealed unsafe class CompanionWindow : IDisposable
     void MoveTo(int x)
     {
         x = Math.Clamp(x, _monitor.Left, Math.Max(_monitor.Left, _monitor.Right - PixelWidth));
-        int y = _ground - PixelHeight;
+        _seat = x;
+        Settle();
+    }
+
+    /// <summary>Puts the window at its seat, or wherever a chase has taken it.</summary>
+    void Settle()
+    {
+        var (along, up, turned) = _acts.Path();
+        // Run towards whichever side has room. The art faces left, so it is mirrored on the way to the right.
+        bool right = _seat + PixelWidth / 2 < (_monitor.Left + _monitor.Right) / 2;
+        int x = Math.Clamp(_seat + (int)(along * PixelWidth * (right ? 1 : -1)), _monitor.Left, Math.Max(_monitor.Left, _monitor.Right - PixelWidth));
+        _lift = (int)(up * PixelHeight);
+        _turned = _acts.Act == IdleAct.Chase && turned == right;
+        int y = _ground - PixelHeight - _lift;
         if (x == _x && y == _y) return;
         (_x, _y, _dirty) = (x, y, true);
     }
@@ -85,18 +104,24 @@ sealed unsafe class CompanionWindow : IDisposable
     }
 
     /// <summary>Advances one animation step, touching the screen only if something changed.</summary>
-    public void Tick(CompanionKind kind, Weather weather, bool night)
+    public void Tick(CompanionKind kind, Weather weather, bool night, bool antics)
     {
         if (_dc == 0) return;
         _clock += CompanionArt.TicksPerSecond / (float)StepsPerSecond;
-        if (_detailed) DetailedArt.Compose(_art, _columns, _rows, kind, weather, _clock, _pettedAt, night);
-        else CompanionArt.Compose(_art, kind, weather, (int)_clock, (int)_pettedAt, night);
-        if (!_art.AsSpan().SequenceEqual(_drawn))
+        _acts.Update(_clock, kind, weather, DateTime.Now, !antics || _pressed || _clock - _pettedAt < 10);
+        if (_acts.HootNow) Hooted?.Invoke();
+        bool yawning = _acts.Act == IdleAct.Yawn;
+        if (_detailed) DetailedArt.Compose(_art, _columns, _rows, kind, weather, _clock, _pettedAt, night, yawning);
+        else CompanionArt.Compose(_art, kind, weather, (int)_clock, (int)_pettedAt, night, yawning);
+        _acts.Draw(_art, _scratch, _columns, _rows, kind, weather);
+        if (!_dragging) Settle();
+        if (!_art.AsSpan().SequenceEqual(_drawn) || _turned != _mirrored)
         {
+            _mirrored = _turned;
             _art.CopyTo(_drawn, 0);
             for (int y = 0; y < PixelHeight; y++)
                 for (int x = 0; x < PixelWidth; x++)
-                    _bits[y * PixelWidth + x] = _art[y / _pixel * _columns + x / _pixel];
+                    _bits[y * PixelWidth + x] = _art[y / _pixel * _columns + (_mirrored ? _columns - 1 - x / _pixel : x / _pixel)];
             _dirty = true;
         }
         Present();
@@ -118,6 +143,7 @@ sealed unsafe class CompanionWindow : IDisposable
         (_pixel, _columns, _rows, _detailed) = (pixel, columns, rows, detailed);
         _art = new uint[columns * rows];
         _drawn = new uint[columns * rows];
+        _scratch = new uint[columns * rows];
         BITMAPINFOHEADER header = new() { Size = (uint)sizeof(BITMAPINFOHEADER), Width = PixelWidth, Height = -PixelHeight, Planes = 1, BitCount = 32 };
         void* bits;
         _dc = CreateCompatibleDC(0);

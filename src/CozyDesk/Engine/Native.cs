@@ -127,6 +127,7 @@ static unsafe partial class Native
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsHungAppWindow(nint h);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetWindowDisplayAffinity(nint h, uint* affinity);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool PrintWindow(nint h, nint dc, uint flags);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetLastInputInfo(uint* info);
     [LibraryImport("dwmapi")] public static partial int DwmGetWindowAttribute(nint h, int attribute, int* value, int size);
 
     [LibraryImport("shell32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool Shell_NotifyIconW(uint msg, NOTIFYICONDATA* data);
@@ -231,7 +232,7 @@ static class Ipc
         ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(home.ToUpperInvariant())), 0, 6) : "";
     public static readonly string EngineClass = "CozyDesk.Engine" + Instance;
     public const uint Command = Native.WM_APP + 1;
-    public const nint OpenSettings = 1, Toggle = 2, Quit = 3, Sweep = 4;
+    public const nint OpenSettings = 1, Toggle = 2, Quit = 3, Sweep = 4, Visit = 5;
     // WM_COPYDATA kinds.
     public const int Hello = 1, ApplyConfig = 2, Status = 3;
 }

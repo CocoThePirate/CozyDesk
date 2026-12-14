@@ -172,6 +172,43 @@ public static class CompanionArt
         "....KKKKKKKKKKKKKK",
     ];
 
+    static readonly string[] FrogSit =
+    [
+        "", "", "", "",
+        "....KKK....KKK",
+        "...KGGGK..KGGGK",
+        "...KGEGKKKKGEGK",
+        "...KGGGGGGGGGGK",
+        "..KGGGGGGGGGGGGK",
+        "..KGPGGGGGGGGPGK",
+        "..KGGNNNNNNNNGGK",
+        "...KGGWWWWWWGGK",
+        "..KDGWWWWWWWWGDK",
+        ".KDDKWWWWWWWWKDDK",
+        ".KGGGKGWWWWGKGGGK",
+        "..KKKKKKKKKKKKKK",
+    ];
+
+    static readonly string[] CapySit =
+    [
+        ".....YY",
+        "....YYYY",
+        "....YYYYK.K",
+        "...KKKKKKKDK",
+        "..KUUUUUUUUUK",
+        ".KUUUUEUUUUUUKKKK",
+        "KDDUUUUUUUUUUUUUUKK",
+        "KKDUUUUUUUUUUUUUUUUK",
+        "KDDUUUUUUUUUUUUUUUUK",
+        ".KDDUUUUUUUUUUUUUUUK",
+        "..KKKKUUUUUUUUUUUUUK",
+        ".....KUUUUUUUUUUUUUK",
+        ".....KUUUUUUUUUUUUDK",
+        ".....KUDUUDDDDUUDUDK",
+        ".....KDDKDDKKKDDKDDK",
+        "......KK.KK...KK.KK",
+    ];
+
     static readonly string[] OwlSit =
     [
         "...K..........K",
@@ -214,11 +251,11 @@ public static class CompanionArt
 
     /// <summary>Draws one animation step.</summary>
     /// <param name="pettedAt">Tick of the last click, for the floating heart. Use a large negative number for never.</param>
-    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false)
+    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false, bool eyesShut = false)
     {
         pixels[..(Width * Height)].Clear();
         bool petted = tick - pettedAt is >= 0 and < HeartTicks;
-        bool rain = weather == Weather.Rain, blink = tick % 27 == 0;
+        bool rain = weather == Weather.Rain, blink = eyesShut || tick % 27 == 0;
         bool playful = weather is Weather.Snow or Weather.Sakura or Weather.Autumn;
         bool exhale = tick / 5 % 2 == 1;
 
@@ -246,6 +283,13 @@ public static class CompanionArt
                 Stamp(pixels, exhale ? PandaCurlOut : PandaCurl, kind, !petted);
                 if (!petted) Snore(pixels, tick, 5);
                 break;
+            case CompanionKind.Frog:
+                Stamp(pixels, FrogSit, kind, blink || petted);
+                if (rain) Umbrella(pixels);
+                break;
+            case CompanionKind.Capybara:
+                Stamp(pixels, CapySit, kind, blink || petted || rain || tick % 70 > 48);
+                break;
             case CompanionKind.Owl:
                 bool up = night || petted;
                 Stamp(pixels, up && (petted ? tick % 4 < 2 : tick % 90 is >= 60 and < 70 && tick % 4 < 2) ? OwlFlap : OwlSit, kind, !up || blink);
@@ -259,6 +303,19 @@ public static class CompanionArt
         if (petted) Heart(pixels, tick - pettedAt);
     }
 
+    /// <summary>A leaf held overhead, which only ever happens in the rain.</summary>
+    static void Umbrella(Span<uint> px)
+    {
+        const uint leaf = 0xFF5F9E45, rib = 0xFF8CC56A, ink = 0xFF2F4A2A;
+        for (int y = 0; y < 5; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                float u = (x - 9.5f) / 9.2f, top = 5 * u * u;
+                if (y >= top && y < 4.6f) Put(px, x, y + 1, y - top < 1 ? ink : x % 5 == 4 ? rib : leaf);
+            }
+        for (int y = 6; y < 19; y++) if (px[y * Width + 17] == 0) Put(px, 17, y, ink);
+    }
+
     static void Stamp(Span<uint> px, string[] rows, CompanionKind kind, bool eyesShut)
     {
         for (int y = 0; y < rows.Length; y++)
@@ -269,22 +326,22 @@ public static class CompanionArt
     static uint Colour(char c, CompanionKind kind, bool eyesShut) => c switch
     {
         'K' => kind == CompanionKind.Mug ? 0xFF4A2C2A : 0xFF3B2A2E,
-        'G' => 0xFF9AA0AE,
-        'D' => kind switch { CompanionKind.RedPanda => 0xFF4B2E30, CompanionKind.Owl => 0xFF6E4A35, _ => 0xFF767C8C },
+        'G' => kind == CompanionKind.Frog ? 0xFF7DB356 : 0xFF9AA0AE,
+        'D' => kind switch { CompanionKind.RedPanda => 0xFF4B2E30, CompanionKind.Owl => 0xFF6E4A35, CompanionKind.Frog => 0xFF5C9040, CompanionKind.Capybara => 0xFF7A5238, _ => 0xFF767C8C },
         'T' => 0xFFE6A165,
-        'U' => 0xFF94694A,
+        'U' => kind == CompanionKind.Capybara ? 0xFFA87850 : 0xFF94694A,
         'Y' => 0xFFF0A63A,
         'J' => eyesShut ? 0xFF5A3428 : 0xFFF7C948,
         'I' => eyesShut ? 0xFFFFF6E9 : 0xFFF7C948,
         'W' => 0xFFFFF6E9,
         'P' => 0xFFF2A7B0,
-        'N' => kind is CompanionKind.Fox or CompanionKind.RedPanda ? 0xFF3B2A2E : 0xFFD9737F,
+        'N' => kind == CompanionKind.Frog ? 0xFF3E6A30 : kind is CompanionKind.Fox or CompanionKind.RedPanda ? 0xFF3B2A2E : 0xFFD9737F,
         'O' => kind == CompanionKind.RedPanda ? 0xFFBF5630 : 0xFFE8853D,
         'R' => 0xFFE9DCC6,
         'B' => 0xFF7A4B32,
         // Eyes: "E" is open by default, "C" closed by default; both follow eyesShut.
         'E' or 'C' => eyesShut
-            ? kind switch { CompanionKind.Cat => 0xFF5C6170, CompanionKind.Fox => 0xFF9C4F1E, CompanionKind.RedPanda => 0xFF8A3A22, CompanionKind.Owl => 0xFF5A3428, _ => 0xFFA08B78 }
+            ? kind switch { CompanionKind.Cat => 0xFF5C6170, CompanionKind.Fox => 0xFF9C4F1E, CompanionKind.RedPanda => 0xFF8A3A22, CompanionKind.Owl => 0xFF5A3428, CompanionKind.Frog => 0xFF4B7A36, CompanionKind.Capybara => 0xFF6A4630, _ => 0xFFA08B78 }
             : 0xFF2A1E22,
         _ => 0,
     };

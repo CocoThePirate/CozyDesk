@@ -1,0 +1,150 @@
+namespace CozyDesk.Core;
+
+public enum IdleAct : byte { None, Yawn, Stretch, Chase, Hoot }
+
+/// <summary>
+/// Decides when a companion does something out of the ordinary, and draws it on top of the usual picture.
+/// One act every minute or three keeps them a small surprise. Times are in <see cref="CompanionArt.TicksPerSecond"/> units.
+/// </summary>
+public sealed class IdleActs(uint seed = 0x6C078965)
+{
+    uint _rng = seed == 0 ? 1 : seed;
+    float _next = float.NaN, _start;
+    DateOnly _hooted;
+
+    public IdleAct Act { get; private set; }
+    /// <summary>0 at the beginning of the act, 1 at the end.</summary>
+    public float Progress { get; private set; }
+    /// <summary>True on the one update in which the owl starts hooting.</summary>
+    public bool HootNow { get; private set; }
+
+    static float Length(IdleAct act) => act switch { IdleAct.Yawn => 17, IdleAct.Stretch => 16, IdleAct.Chase => 54, _ => 26 };
+
+    public static bool CanChase(CompanionKind kind, Weather weather) =>
+        weather is (Weather.Snow or Weather.Sakura or Weather.Autumn) && kind is (CompanionKind.Cat or CompanionKind.Fox or CompanionKind.Frog);
+
+    public void Update(float clock, CompanionKind kind, Weather weather, DateTime local, bool busy)
+    {
+        HootNow = false;
+        if (float.IsNaN(_next)) _next = clock + Range(25, 70) * CompanionArt.TicksPerSecond;
+        if (Act != IdleAct.None)
+        {
+            Progress = (clock - _start) / Length(Act);
+            if (Progress >= 1 || busy) (Act, Progress) = (IdleAct.None, 0);
+            return;
+        }
+        if (busy) return;
+        // The owl keeps its own hours: twelve o'clock, once a night.
+        if (kind == CompanionKind.Owl && local is { Hour: 0, Minute: < 3 } && _hooted != DateOnly.FromDateTime(local))
+        {
+            _hooted = DateOnly.FromDateTime(local);
+            Begin(IdleAct.Hoot, clock);
+            HootNow = true;
+            return;
+        }
+        if (clock < _next) return;
+        float pick = Next();
+        Begin(kind == CompanionKind.Mug ? IdleAct.Stretch : CanChase(kind, weather) && pick < 0.45f ? IdleAct.Chase : pick < 0.72f ? IdleAct.Yawn : IdleAct.Stretch, clock);
+    }
+
+    public void Begin(IdleAct act, float clock)
+    {
+        (Act, Progress, _start) = (act, 0, clock);
+        _next = clock + Range(60, 180) * CompanionArt.TicksPerSecond;
+    }
+
+    /// <summary>How far the companion has run from its spot during a chase, in body widths, how high it is hopping, and which way it looks.</summary>
+    public (float Along, float Up, bool Turned) Path()
+    {
+        if (Act != IdleAct.Chase) return default;
+        const float reach = 2.4f;
+        float t = Progress;
+        float along = t < 0.12f ? 0 : t < 0.5f ? Ease((t - 0.12f) / 0.38f) * reach : t < 0.62f ? reach : reach * (1 - Ease((t - 0.62f) / 0.38f));
+        bool moving = t is (>= 0.12f and < 0.5f) or >= 0.62f;
+        float up = moving ? MathF.Abs(MathF.Sin(t * 40)) * 0.16f : t is >= 0.5f and < 0.56f ? 0.3f * MathF.Sin((t - 0.5f) / 0.06f * MathF.PI) : 0;
+        return (along, up, t is >= 0.12f and < 0.62f);
+        static float Ease(float x) => x * x * (3 - 2 * x);
+    }
+
+    /// <summary>Applies the current act to a finished picture of the companion.</summary>
+    public void Draw(Span<uint> pixels, Span<uint> scratch, int width, int height, CompanionKind kind, Weather weather)
+    {
+        float t = Progress, scale = width / (float)CompanionArt.Width;
+        switch (Act)
+        {
+            case IdleAct.Stretch:
+                // Down low, up tall, and settle.
+                float squash = t < 0.4f ? 1 - 0.2f * MathF.Sin(t / 0.4f * MathF.PI) : 1 + 0.11f * MathF.Sin((t - 0.4f) / 0.6f * MathF.PI);
+                Squash(pixels, scratch, width, height, squash);
+                break;
+            case IdleAct.Yawn:
+                Yawn(pixels, width, height, scale, kind, weather, MathF.Sin(t * MathF.PI));
+                break;
+            case IdleAct.Hoot:
+                bool calling = t is < 0.2f or (> 0.36f and < 0.46f) or (> 0.5f and < 0.72f);
+                if (calling) Squash(pixels, scratch, width, height, 1.05f);
+                Span<byte> parts = stackalloc byte[width * height];
+                parts.Clear();
+                var p = new PixelPainter(pixels, parts, width, height, scale);
+                for (int i = 0; i < 2; i++)
+                {
+                    float rise = t * 1.6f - i * 0.4f;
+                    if (rise is < 0 or > 1) continue;
+                    float x = 15.6f + i * 1.7f + MathF.Sin(rise * 7) * 0.5f, y = 8.5f - rise * 6.5f;
+                    p.Ellipse(255, 0xFFB9C7E8, x, y, 0.8f, 0.62f);
+                    p.Line(255, 0xFFB9C7E8, x + 0.7f, y, x + 0.7f, y - 2.4f, 0.16f);
+                    p.Line(255, 0xFFB9C7E8, x + 0.7f, y - 2.4f, x + 1.7f, y - 1.8f, 0.16f);
+                }
+                break;
+            case IdleAct.Chase when t < 0.56f:
+                // The thing being chased bobs along just ahead.
+                Span<byte> none = stackalloc byte[width * height];
+                none.Clear();
+                uint colour = weather switch { Weather.Sakura => 0xFFF4B7BE, Weather.Autumn => 0xFFD9772B, _ => 0xFFFFFFFF };
+                new PixelPainter(pixels, none, width, height, scale).Ellipse(255, colour, 1.5f, 9 + MathF.Sin(t * 45) * 2, 1.25f, 0.8f, t * 30);
+                break;
+        }
+    }
+
+    static void Squash(Span<uint> pixels, Span<uint> scratch, int width, int height, float amount)
+    {
+        pixels[..(width * height)].CopyTo(scratch);
+        for (int y = 0; y < height; y++)
+        {
+            int from = height - 1 - (int)((height - 1 - y) / amount + 0.5f);
+            if (from < 0) pixels.Slice(y * width, width).Clear();
+            else scratch.Slice(from * width, width).CopyTo(pixels[(y * width)..]);
+        }
+    }
+
+    static void Yawn(Span<uint> pixels, int width, int height, float scale, CompanionKind kind, Weather weather, float open)
+    {
+        if (open < 0.15f) return;
+        bool curled = kind == CompanionKind.Cat && weather == Weather.Rain;
+        (float x, float y) = kind switch
+        {
+            CompanionKind.Cat => curled ? (5.2f, 20) : (7, 13.2f),
+            CompanionKind.Fox => (4.6f, 20.4f),
+            CompanionKind.RedPanda => (5.2f, 20),
+            CompanionKind.Owl => (9, 13),
+            CompanionKind.Frog => (9, 15.6f),
+            CompanionKind.Capybara => (4.4f, 14.2f),
+            _ => (7.9f, 16.2f),
+        };
+        Span<byte> parts = stackalloc byte[width * height];
+        parts.Clear();
+        var p = new PixelPainter(pixels, parts, width, height, scale);
+        p.Ellipse(1, 0xFF5A2A30, x, y, 0.6f + 0.6f * open, 0.35f + 1.15f * open);
+        p.Ellipse(0, 0xFFE58A94, x, y + 0.65f * open, 0.65f * open, 0.5f * open, 0, 1);
+    }
+
+    float Next()
+    {
+        _rng ^= _rng << 13;
+        _rng ^= _rng >> 17;
+        _rng ^= _rng << 5;
+        return (_rng >> 8) * (1f / (1 << 24));
+    }
+
+    float Range(float min, float max) => min + (max - min) * Next();
+}

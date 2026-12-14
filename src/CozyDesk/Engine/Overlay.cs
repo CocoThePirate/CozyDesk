@@ -29,7 +29,7 @@ sealed class Graphics : IDisposable
     public ID2D1DeviceContext3 Context { get; }
     public ID2D1SpriteBatch Batch { get; }
     public ID2D1SolidColorBrush WireBrush { get; }
-    /// <summary>Every animation frame of the tractor (top row) and the raker (bottom row).</summary>
+    /// <summary>Every animation frame of the tractor (top row) and the raker, with the balloons below them.</summary>
     public ID2D1Bitmap1 Sweepers => _sweepers ??= CreateSweepers();
     ID2D1Bitmap1? _sweepers;
     FrostArt? _frostArt;
@@ -74,7 +74,7 @@ sealed class Graphics : IDisposable
     unsafe ID2D1Bitmap1 CreateSweepers()
     {
         const int w = SweeperArt.Width, h = SweeperArt.Height, stride = w * SweeperArt.Frames;
-        var sheet = new uint[stride * h * 2];
+        var sheet = new uint[stride * h * 3];
         var frame = new uint[w * h];
         for (int who = 0; who < 2; who++)
             for (int f = 0; f < SweeperArt.Frames; f++)
@@ -82,8 +82,10 @@ sealed class Graphics : IDisposable
                 SweeperArt.Compose(frame, (Sweeper)who, f);
                 for (int y = 0; y < h; y++) frame.AsSpan(y * w, w).CopyTo(sheet.AsSpan((who * h + y) * stride + f * w));
             }
+        SweeperArt.ComposeBalloons(frame);
+        for (int y = 0; y < h; y++) frame.AsSpan(y * w, w).CopyTo(sheet.AsSpan((2 * h + y) * stride));
         fixed (uint* p = sheet)
-            return Context.CreateBitmap(new SizeI(stride, h * 2), (nint)p, stride * 4,
+            return Context.CreateBitmap(new SizeI(stride, h * 3), (nint)p, stride * 4,
                 new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
     }
 
@@ -121,6 +123,32 @@ sealed class Graphics : IDisposable
         (_frost, _frostArt, _frostDrawing, _frostPixels) = (null, null, null, []);
     }
 
+    readonly Dictionary<(Animal, int, int), ID2D1Bitmap1> _animals = [];
+
+    /// <summary>The four frames of one animal, side by side. Drawn the first time it is needed and kept while any are about.</summary>
+    public unsafe ID2D1Bitmap1 Animal(Animal kind, int tint, int width, int height)
+    {
+        if (_animals.TryGetValue((kind, tint, width), out var strip)) return strip;
+        var sheet = new uint[width * VisitorArt.Frames * height];
+        var frame = new uint[width * height];
+        for (int f = 0; f < VisitorArt.Frames; f++)
+        {
+            if (width == VisitorSprites.Width) VisitorSprites.Compose(frame, kind, tint, f);
+            else VisitorArt.Compose(frame, width, height, width / (float)VisitorArt.Width, kind, tint, f);
+            for (int y = 0; y < height; y++) frame.AsSpan(y * width, width).CopyTo(sheet.AsSpan(y * width * VisitorArt.Frames + f * width));
+        }
+        fixed (uint* p = sheet)
+            strip = Context.CreateBitmap(new SizeI(width * VisitorArt.Frames, height), (nint)p, (uint)(width * VisitorArt.Frames * 4),
+                new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
+        return _animals[(kind, tint, width)] = strip;
+    }
+
+    public void DropAnimals()
+    {
+        foreach (var strip in _animals.Values) strip.Dispose();
+        _animals.Clear();
+    }
+
     public void EnsureAtlas(float scale)
     {
         scale = MathF.Round(Math.Clamp(scale, 0.5f, 6) * 4) / 4;
@@ -145,6 +173,7 @@ sealed class Graphics : IDisposable
         Atlas?.Dispose();
         _sweepers?.Dispose();
         _frost?.Dispose();
+        DropAnimals();
         WireBrush.Dispose();
         Batch.Dispose();
         Context.Dispose();
@@ -243,7 +272,7 @@ sealed unsafe class Overlay : IDisposable
     }
 
     /// <summary>Draws the current state. Returns false if the GPU device was lost and must be rebuilt.</summary>
-    public bool Render(Scene scene, float intensity, float dt)
+    public bool Render(Scene scene, float intensity, float dt, Visitors? visitors, double visitorSize, double friendSize, bool detailed)
     {
         _time += dt;
         _count = 0;
@@ -291,11 +320,37 @@ sealed unsafe class Overlay : IDisposable
         if (Field.Sweeping)
         {
             // Whole-number pixels keep the art crisp.
-            float cell = Math.Max(1, MathF.Round(SweeperArt.PixelSize * Scale)), w = SweeperArt.Width, h = SweeperArt.Height;
-            float left = MathF.Round(Field.SweepX - SweeperArt.Blade * cell), top = MathF.Round(Field.Ground - (h - 1) * cell);
+            float cell = Field.SweepCell, w = SweeperArt.Width, h = SweeperArt.Height;
+            float left = MathF.Round(Field.SweepX - SweeperArt.Blade * cell), top = MathF.Round(Field.SweepY - (h - 0.5f) * cell);
             float sx = Field.SweepFrame * w, sy = (int)Field.Sweeper * h;
             dc.DrawBitmap(_g.Sweepers, new RawRectF(left, top, left + w * cell, top + h * cell), fade, Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
                 new RawRectF(sx, sy, sx + w, sy + h), null);
+            if (Field.SweepFlying)
+            {
+                // Tied to the cab roof, or to the raker's hat.
+                bool cab = Field.Sweeper == Sweeper.Tractor;
+                float bx = left - (cab ? 10 : 5) * cell, by = top - (cab ? 29 : 32) * cell;
+                dc.DrawBitmap(_g.Sweepers, new RawRectF(bx, by, bx + w * cell, by + h * cell), fade, Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
+                    new RawRectF(0, 2 * h, w, 3 * h), null);
+            }
+        }
+        if (visitors is { Count: > 0 })
+        {
+            foreach (ref readonly var v in visitors.All)
+            {
+                // As for the companion: detailed art keeps the size of each pixel and adds more of them.
+                float size = (float)(v.IsFriend ? friendSize : visitorSize);
+                bool fine = detailed && size >= CompanionArt.DetailedFrom;
+                float cell = Math.Max(1, MathF.Round(3 * Scale * (fine ? 1 : size)));
+                int columns = fine ? (int)MathF.Round(VisitorSprites.Width * size) : VisitorSprites.Width;
+                int rows = fine ? columns * VisitorArt.Height / VisitorArt.Width : VisitorSprites.Height;
+                var strip = _g.Animal(v.Kind, v.Tint, columns, rows);
+                float half = columns * cell / 2, tall = rows * cell, top = VisitorArt.Flies(v.Kind) ? -tall / 2 : -tall;
+                dc.Transform = Matrix3x2.CreateScale(v.FacesLeft ? -1 : 1, 1) * Matrix3x2.CreateTranslation(MathF.Round(v.X), MathF.Round(v.Y));
+                dc.DrawBitmap(strip, new RawRectF(-half, top, half, top + tall), Math.Min(1, fade), Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
+                    new RawRectF(v.Frame * columns, 0, (v.Frame + 1) * columns, rows), null);
+            }
+            dc.Transform = Matrix3x2.Identity;
         }
         var drawn = dc.EndDraw();
         dc.Target = null;

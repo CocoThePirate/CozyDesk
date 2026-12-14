@@ -8,6 +8,29 @@ public sealed class SoundSynth(int sampleRate = 32000)
     Channel _left, _right;
     float _pop, _popDecay, _popTone, _popPan = 0.5f, _gust, _gustTarget;
     double _gustClock;
+    int _hoot = int.MaxValue;
+    double _hootPhase;
+
+    /// <summary>Plays an owl's call once: hoo, hoo-hoo. It follows the master volume, so it is silent when sound is off.</summary>
+    public void Hoot() => _hoot = 0;
+
+    float HootVoice()
+    {
+        if (_hoot == int.MaxValue) return 0;
+        float t = _hoot++ / (float)sampleRate, sound = 0;
+        foreach (var (at, length) in (ReadOnlySpan<(float, float)>)[(0.05f, 0.62f), (1.25f, 0.24f), (1.62f, 0.75f)])
+        {
+            float u = (t - at) / length;
+            if (u is < 0 or > 1) continue;
+            float swell = MathF.Sin(u * MathF.PI);
+            _hootPhase += (330 + 28 * swell) / sampleRate;
+            _hootPhase -= Math.Floor(_hootPhase);
+            float a = (float)_hootPhase * MathF.Tau;
+            sound = swell * swell * (MathF.Sin(a) + 0.16f * MathF.Sin(2 * a) + 0.05f * MathF.Sin(3 * a));
+        }
+        if (t > 2.6f) _hoot = int.MaxValue;
+        return sound;
+    }
 
     struct Channel { public float RainLow, RainHigh, Brown, WindBand, WindLow, PopLow; }
 
@@ -38,12 +61,13 @@ public sealed class SoundSynth(int sampleRate = 32000)
             }
             _pop *= _popDecay;
 
-            stereo[i] = Render(ref _left, 1 - _popPan);
-            stereo[i + 1] = Render(ref _right, _popPan);
+            float hoot = HootVoice() * 0.22f;
+            stereo[i] = Render(ref _left, 1 - _popPan, hoot);
+            stereo[i + 1] = Render(ref _right, _popPan, hoot);
         }
     }
 
-    short Render(ref Channel c, float pan)
+    short Render(ref Channel c, float pan, float hoot)
     {
         float noise = Noise();
         c.RainLow += (noise - c.RainLow) * 0.42f;
@@ -61,7 +85,7 @@ public sealed class SoundSynth(int sampleRate = 32000)
         c.WindBand += f * high;
         float wind = c.WindBand * (0.35f + 0.9f * _gust);
 
-        float mix = (rain * _rain + fire * _fire + wind * _wind) * _master * 1.4f;
+        float mix = (rain * _rain + fire * _fire + wind * _wind + hoot) * _master * 1.4f;
         return (short)(MathF.Tanh(mix) * 32000);
     }
 

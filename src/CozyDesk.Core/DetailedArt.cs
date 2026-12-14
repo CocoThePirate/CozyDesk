@@ -21,8 +21,12 @@ public static class DetailedArt
     static readonly Tones Feather = new(0xFF5E4030, 0xFF80593F, 0xFF9C7152, 0xFFB98D6B);
     static readonly Tones Wing = new(0xFF45302A, 0xFF614334, 0xFF795640, 0xFF926C52);
 
+    static readonly Tones Leaf = new(0xFF4C7A3A, 0xFF679B4C, 0xFF86B865, 0xFFAAD388);
+    static readonly Tones Capy = new(0xFF7A5238, 0xFF9C6C48, 0xFFB5845C, 0xFFCC9F76);
+    static readonly Tones Yuzu = new(0xFFD98A1E, 0xFFF2A935, 0xFFFFC457, 0xFFFFE08C);
+
     /// <param name="time">Animation clock in <see cref="CompanionArt.TicksPerSecond"/> units; may be fractional.</param>
-    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false)
+    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false, bool eyesShut = false)
     {
         Span<byte> parts = stackalloc byte[width * height];
         parts.Clear();
@@ -33,7 +37,7 @@ public static class DetailedArt
         bool petted = since is >= 0 and < 10, rain = weather == Weather.Rain;
         bool playful = weather is Weather.Snow or Weather.Sakura or Weather.Autumn;
         float breath = MathF.Sin(time * 0.6f);
-        bool blink = time % 27 < 1;
+        bool blink = eyesShut || time % 27 < 1;
 
         switch (kind)
         {
@@ -52,6 +56,12 @@ public static class DetailedArt
                 break;
             case CompanionKind.RedPanda:
                 RedPanda(p, breath, time, petted);
+                break;
+            case CompanionKind.Frog:
+                Frog(p, breath, time, rain, blink || petted);
+                break;
+            case CompanionKind.Capybara:
+                Capybara(p, breath, time, blink || petted || rain || time % 70 > 48);
                 break;
             case CompanionKind.Owl:
                 Owl(p, breath, time, night || petted, petted, blink);
@@ -246,6 +256,77 @@ public static class DetailedArt
         p.SeparateParts();
         p.Outline(Ink);
         if (!awake) Snore(p, 14.6f, time);
+    }
+
+    static void Frog(PixelPainter p, float breath, float time, bool rain, bool eyesShut)
+    {
+        const byte stem = 1, back = 2, body = 3, foot = 4, eye = 5, hand = 6, leaf = 7;
+        float b = breath * 0.16f, y = -b, throat = 0.5f + 0.5f * MathF.Sin(time * 1.3f), sway = MathF.Sin(time * 0.4f) * 0.4f;
+        if (rain) p.Curve(stem, Leaf.Shadow, 16.6f, 19, 17.2f, 12, 10 + sway, 4, 0.34f, 0.3f);
+        for (int s = -1; s <= 1; s += 2) p.Ellipse(back, Leaf, 9 + s * 5, 18.4f, 2.9f, 2.7f, s * 0.5f);
+        p.Ellipse(body, Leaf, 9, 15.6f + y * 0.5f, 5.9f, 5.2f + b * 0.5f);
+        p.Ellipse(0, Cream, 9, 18.6f + y * 0.5f, 4, 2.9f + throat * 0.4f, 0, body);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            p.Ellipse(foot, Leaf, 9 + s * 5.2f, 20.7f, 2.5f, 0.85f);
+            p.Curve(foot, Leaf, 9 + s * 2.9f, 17.8f, 9 + s * 3, 19.6f, 9 + s * 2.4f, 20.7f, 0.85f, 0.75f);
+            p.Ellipse(eye, Leaf, 9 + s * 3.2f, 10.6f + y, 2.15f, 2.1f);
+            p.Ellipse(0, 0xFFF2A07A, 9 + s * 4.2f, 14.6f + y, 1, 0.6f, 0, body);
+        }
+        Eyes(p, eye, 9, 10.5f + y, 3.2f, 1.2f, 0xFFF2CB57, eyesShut);
+        p.Curve(0, Ink, 5.6f, 14 + y, 9, 16.4f + y, 12.4f, 14 + y, 0.13f, 0.13f, body);
+        p.Ellipse(0, Leaf.Shadow, 8.5f, 12.6f + y, 0.2f, 0.16f, 0, body);
+        p.Ellipse(0, Leaf.Shadow, 9.5f, 12.6f + y, 0.2f, 0.16f, 0, body);
+        if (rain)
+        {
+            p.Curve(hand, Leaf, 13.4f, 16.4f + y, 15.6f, 17.2f + y, 16.8f, 15.6f + y, 0.9f, 0.8f);
+            // The umbrella is a leaf, tipped a little from side to side.
+            p.Ellipse(leaf, Leaf, 10 + sway, 5.4f, 9, 3.4f, 0.06f * sway);
+            p.Ellipse(0, 0xFF3E6A30, 10 + sway, 8.3f, 8, 1.3f, 0, leaf);
+            for (int i = -3; i <= 3; i++) p.Line(0, Leaf.High, 10 + sway, 3, 10 + sway + i * 2.8f, 8, 0.1f, leaf);
+        }
+        p.SeparateParts();
+        p.Outline(0xFF2B3A24);
+        if (!rain) return;
+        for (int i = 0; i < 3; i++)
+        {
+            float fall = (time * 0.22f + i * 0.37f) % 1;
+            p.Ellipse(255, 0xFFA9CDEB, 2.2f + i * 7.6f + sway, 8.6f + fall * 5, 0.26f, 0.5f);
+        }
+    }
+
+    static void Capybara(PixelPainter p, float breath, float time, bool eyesShut)
+    {
+        const byte far = 1, body = 2, leg = 3, ear = 4, head = 5, fruit = 6;
+        float b = breath * 0.16f, y = -b * 0.6f, flick = time % 41 < 2 ? 0.35f : 0;
+        p.Curve(far, Capy.Shadow, 8.4f, 18, 8.6f, 19.6f, 8.4f, 20.6f, 1.1f, 1);
+        p.Curve(far, Capy.Shadow, 15.2f, 18, 15.4f, 19.6f, 15.2f, 20.6f, 1.2f, 1);
+        p.Ellipse(body, Capy, 12.2f, 15.4f + y * 0.5f, 7.2f, 4.9f + b * 0.5f);
+        for (int i = 0; i < 5; i++) p.Line(0, Capy.Shadow, 9 + i * 1.9f, 12.6f + i % 2 * 1.6f, 9.9f + i * 1.9f, 13 + i % 2 * 1.6f, 0.1f, body);
+        p.Curve(leg, Capy, 10.6f, 18.4f, 10.7f, 19.8f, 10.4f, 20.7f, 1.35f, 1.1f);
+        p.Curve(leg, Capy, 17.2f, 17.8f, 17.8f, 19.6f, 17.4f, 20.7f, 1.6f, 1.15f);
+        p.Ellipse(0, Capy.Shadow, 10.3f, 21, 1.2f, 0.5f, 0, leg);
+        p.Ellipse(0, Capy.Shadow, 17.3f, 21, 1.2f, 0.5f, 0, leg);
+
+        p.Ellipse(ear, Capy, 9.4f + flick, 7.7f + y, 1.15f, 1.2f);
+        p.Ellipse(0, Capy.Shadow, 9.3f + flick, 7.9f + y, 0.55f, 0.65f, 0, ear);
+        p.Box(head, Capy, 1.3f, 8.4f + y, 11.2f, 15.6f + y, 3.2f);
+        p.Ellipse(0, new Tones(0xFF5E3E2C, 0xFF6F4A34, 0xFF80573E, 0xFF80573E), 2.4f, 12.4f + y, 2.2f, 2.9f, 0, head); // the big soft nose
+        p.Ellipse(0, Ink, 1.9f, 11.2f + y, 0.4f, 0.32f, 0, head);
+        p.Curve(0, Ink, 2, 14 + y, 3.4f, 14.7f + y, 4.8f, 13.9f + y, 0.1f, 0.1f, head);
+        if (eyesShut) p.Curve(0, Ink, 6.1f, 10.8f + y, 7, 11.4f + y, 7.9f, 10.8f + y, 0.14f, 0.14f, head);
+        else
+        {
+            p.Ellipse(0, Ink, 7, 10.9f + y, 0.72f, 0.8f, 0, head);
+            p.Ellipse(0, 0xFFFFFFFF, 6.75f, 10.55f + y, 0.25f, 0.25f, 0, head);
+        }
+        p.Ellipse(0, 0xFFD98F78, 7.6f, 13.2f + y, 0.95f, 0.55f, 0, head);
+
+        // Nothing troubles a capybara, so the yuzu stays put.
+        p.Ellipse(fruit, Yuzu, 5.6f, 6.6f + y, 2.2f, 2);
+        p.Ellipse(fruit, Leaf, 6.7f, 4.5f + y, 1.1f, 0.5f, -0.4f);
+        p.SeparateParts();
+        p.Outline(Ink);
     }
 
     static void Mug(PixelPainter p, float time, bool eyesShut, bool cold)

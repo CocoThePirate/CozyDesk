@@ -11,9 +11,20 @@ namespace CozyDesk.Engine;
 /// </summary>
 sealed unsafe class LedgeScout
 {
-    const double ListInterval = 0.4, MoveInterval = 0.1, Confirm = 0.8, FrontInterval = 5, BackInterval = 15, Pause = 0.7;
+    const double ListInterval = 0.4, MoveInterval = 0.1, Confirm = 0.5, BackInterval = 12, Pause = 0.3;
+    /// <summary>Little scrolls or opens by itself, so the front window is watched closely only while the user is doing something.</summary>
+    const double BusyInterval = 1.5, IdleInterval = 8;
     /// <summary>Nothing above this share of the screen is used, so snow stays near the bottom and out of the way.</summary>
     const float Highest = 0.45f;
+    /// <summary>The share of a window's own height that is skipped, where its title bar and toolbars are.</summary>
+    const float SkippedTop = 0.4f;
+
+    /// <summary>A bar being tracked, relative to its window. It counts once two looks in a row agree.</summary>
+    struct Known
+    {
+        public Bar Bar;
+        public int Agreed, Missed, Id;
+    }
 
     sealed class Window(nint handle)
     {
@@ -21,11 +32,11 @@ sealed unsafe class LedgeScout
         public RectI Bounds, Outer;
         public bool Top, Seen;
         public double NextLook;
-        // The bar as last measured, relative to the window, and how many looks in a row agree.
-        public int Left, Right, Y, Agreed, Missed;
+        public readonly List<Known> Bars = [];
+        public double LookedAt;
     }
 
-    sealed record Look(nint Handle, RectI Bounds, bool Found, int Left, int Right, int Y);
+    sealed record Look(nint Handle, int Width, int Height, Bar[] Found, Bar[] Asked, bool[] StillThere);
 
     readonly List<Window> _windows = [];
     readonly List<RectI> _covers = [];
@@ -56,12 +67,19 @@ sealed unsafe class LedgeScout
             foreach (var w in _windows)
                 if (!TryBounds(w.Handle, out var r) || r != w.Bounds) { _nextList = 0; break; } // dragged: list again next time round
         }
+        if (InputAge() < 1)
+        {
+            nint front = GetForegroundWindow();
+            foreach (var w in _windows) if (w.Handle == front) w.NextLook = Math.Min(w.NextLook, w.LookedAt + BusyInterval);
+        }
         if (_look is null && now >= _nextLook && NextToLookAt(now) is { } window)
         {
             _nextLook = now + Pause;
-            window.NextLook = now + (window.Handle == GetForegroundWindow() ? FrontInterval : BackInterval);
+            window.LookedAt = now;
+            window.NextLook = now + (window.Handle == GetForegroundWindow() ? IdleInterval : BackInterval);
             var (handle, bounds, outer) = (window.Handle, window.Bounds, window.Outer);
-            _look = Task.Run(() => Examine(handle, bounds, outer, scale));
+            var known = window.Bars.Select(b => b.Bar).ToArray();
+            _look = Task.Run(() => Examine(handle, bounds, outer, scale, known));
         }
         return changed;
     }
@@ -80,8 +98,9 @@ sealed unsafe class LedgeScout
         float highest = screen.Top + screen.Height * Highest, lowest = ground - 44 * scale, minWidth = 110 * scale;
         foreach (var w in _windows) // front to back
         {
-            if (w.Agreed >= 2) Offer(w.Handle * 2 + 1, w.Bounds.Left + w.Left, w.Bounds.Left + w.Right, w.Bounds.Top + w.Y);
-            if (w.Top) Offer(w.Handle * 2, w.Bounds.Left + 6 * scale, w.Bounds.Right - 6 * scale, w.Bounds.Top);
+            foreach (var b in w.Bars)
+                if (b.Agreed >= 2) Offer(w.Handle * 16 + b.Id, w.Bounds.Left + b.Bar.Left, w.Bounds.Left + b.Bar.Right, w.Bounds.Top + b.Bar.Y);
+            if (w.Top) Offer(w.Handle * 16, w.Bounds.Left + 6 * scale, w.Bounds.Right - 6 * scale, w.Bounds.Top);
             _covers.Add(w.Bounds);
         }
 
@@ -112,7 +131,7 @@ sealed unsafe class LedgeScout
             if (!IsWindowVisible(h) || IsIconic(h)) continue;
             long ex = GetWindowLongPtrW(h, -20), style = GetWindowLongPtrW(h, -16);
             // Click-through windows and floating layers, such as screen recorders, cover the screen without hiding anything.
-            if ((ex & WS_EX_TRANSPARENT) != 0 || (ex & (WS_EX_LAYERED | WS_EX_TOOLWINDOW)) == (WS_EX_LAYERED | WS_EX_TOOLWINDOW)) continue;
+            if ((ex & WS_EX_TRANSPARENT) != 0 || ((ex & WS_EX_LAYERED) != 0 && (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0)) continue;
             int cloaked = 0;
             DwmGetWindowAttribute(h, 14 /* CLOAKED */, &cloaked, 4);
             if (cloaked != 0 || !TryBounds(h, out var r) || r.Width < 40 || r.Height < 20) continue;
@@ -120,7 +139,11 @@ sealed unsafe class LedgeScout
 
             var w = _windows.Find(o => o.Handle == h);
             if (w is null) _windows.Add(w = new(h) { NextLook = now + Pause });
-            else if (w.Bounds != r) (w.Agreed, w.NextLook) = (0, now + Pause); // moved or resized: measure again once it settles
+            else if (w.Bounds.Width != r.Width || w.Bounds.Height != r.Height)
+            {
+                w.Bars.Clear(); // resized: measure again once it settles. Merely moved, everything inside moves along.
+                w.NextLook = now + Pause;
+            }
             RectI outer;
             GetWindowRect(h, &outer);
             (w.Bounds, w.Outer, w.Seen) = (r, outer, true);
@@ -159,59 +182,95 @@ sealed unsafe class LedgeScout
 
     bool Learn(Look look, double now)
     {
-        if (_windows.Find(w => w.Handle == look.Handle) is not { } w || w.Bounds != look.Bounds) return false;
-        bool known = w.Agreed >= 2;
-        if (!look.Found)
+        if (_windows.Find(w => w.Handle == look.Handle) is not { } w || w.Bounds.Width != look.Width || w.Bounds.Height != look.Height) return false;
+        bool changed = false, unsure = false;
+        var found = look.Found.ToList();
+        for (int i = w.Bars.Count - 1; i >= 0; i--)
         {
-            if (w.Agreed == 0) return false;
-            // A menu or tooltip may be in the way for a moment, so one miss is forgiven.
-            if (++w.Missed < 2) { w.NextLook = now + Confirm; return false; }
-            w.Agreed = 0;
-            return known;
+            var known = w.Bars[i];
+            int match = found.FindIndex(f => Math.Abs(f.Y - known.Bar.Y) <= 4 && Overlap(f, known.Bar) > 0.6f);
+            int asked = Array.IndexOf(look.Asked, known.Bar);
+            if (match >= 0 || (known.Agreed >= 2 && asked >= 0 && look.StillThere[asked]))
+            {
+                // Keep the first measurement: snow would otherwise shuffle about whenever the edge reads a little differently.
+                if (match >= 0)
+                {
+                    if (known.Agreed < 2) known.Bar = found[match];
+                    found.RemoveAt(match);
+                }
+                known.Missed = 0;
+                if (++known.Agreed == 2) changed = true;
+                unsure |= known.Agreed < 2;
+                w.Bars[i] = known;
+            }
+            else if (known.Agreed < 2 || ++known.Missed >= 2)
+            {
+                changed |= known.Agreed >= 2;
+                w.Bars.RemoveAt(i);
+            }
+            else
+            {
+                unsure = true;
+                w.Bars[i] = known;
+            }
         }
-        w.Missed = 0;
-        bool same = w.Agreed > 0 && Math.Abs(look.Y - w.Y) <= 2 && Math.Abs(look.Left - w.Left) <= 12 && Math.Abs(look.Right - w.Right) <= 12;
-        if (same)
+        foreach (var bar in found)
         {
-            w.Agreed++;
-            return !known;
+            if (w.Bars.Count >= 12) break;
+            int id = 1;
+            while (w.Bars.Exists(b => b.Id == id)) id++;
+            w.Bars.Add(new() { Bar = bar, Agreed = 1, Id = id });
+            unsure = true; // scrolling content won't be in the same place twice
         }
-        (w.Left, w.Right, w.Y, w.Agreed) = (look.Left, look.Right, look.Y, 1);
-        w.NextLook = now + Confirm; // scrolling content won't be in the same place twice
-        return known;
+        if (unsure) w.NextLook = now + Confirm;
+        return changed;
+    }
+
+    static float Overlap(in Bar a, in Bar b) =>
+        Math.Max(0, Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left)) / (float)Math.Max(1, Math.Max(a.Right - a.Left, b.Right - b.Left));
+
+    /// <summary>Seconds since the last key press, click or mouse movement.</summary>
+    static double InputAge()
+    {
+        uint* info = stackalloc uint[2] { 8, 0 };
+        return GetLastInputInfo(info) ? unchecked((uint)Environment.TickCount - info[1]) / 1000.0 : 0;
     }
 
     /// <summary>
-    /// Takes a picture of the window, measures its lowest part and frees it. Runs on a background thread.
+    /// Takes a picture of the window, measures its lower part and frees it. Runs on a background thread.
     /// PrintWindow always starts at the top-left, whatever the origin of the target, so the whole window is needed.
     /// </summary>
-    static Look Examine(nint h, RectI bounds, RectI outer, float scale)
+    static Look Examine(nint h, RectI bounds, RectI outer, float scale, Bar[] known)
     {
-        Look nothing = new(h, bounds, false, 0, 0, 0);
+        var still = new bool[known.Length];
+        Look nothing = new(h, bounds.Width, bounds.Height, [], known, still);
         uint affinity;
         // Leave alone anything that asks not to be captured, such as password managers, and anything not responding.
         if (IsHungAppWindow(h) || (GetWindowDisplayAffinity(h, &affinity) && affinity != 0)) return nothing;
 
-        int width = bounds.Width, height = Math.Min(bounds.Height, (int)(LedgeFinder.BandHeight * scale));
-        int x = bounds.Left - outer.Left, y = bounds.Bottom - outer.Top - height, fullWidth = outer.Width, fullHeight = outer.Height;
+        int skipped = (int)(bounds.Height * SkippedTop), width = bounds.Width, height = bounds.Height - skipped;
+        int x = bounds.Left - outer.Left, y = bounds.Top - outer.Top + skipped, fullWidth = outer.Width, fullHeight = outer.Height;
         if (x < 0 || y < 0 || x + width > fullWidth || y + height > fullHeight) return nothing;
         BITMAPINFOHEADER header = new() { Size = (uint)sizeof(BITMAPINFOHEADER), Width = fullWidth, Height = -fullHeight, Planes = 1, BitCount = 32 };
         void* bits;
         nint dc = CreateCompatibleDC(0), bitmap = CreateDIBSection(dc, &header, 0, &bits, 0, 0);
         if (bitmap == 0) { DeleteDC(dc); return nothing; }
         nint old = SelectObject(dc, bitmap);
-        bool found = false;
-        int left = 0, right = 0, top = 0;
+        Span<Bar> found = stackalloc Bar[LedgeFinder.MaxBars];
+        int count = 0;
         if (PrintWindow(h, dc, 2 /* RENDERFULLCONTENT */))
         {
             var all = new Span<uint>(bits, fullWidth * fullHeight);
             for (int row = 0; row < height; row++) all.Slice((y + row) * fullWidth + x, width).CopyTo(all[(row * width)..]);
-            found = LedgeFinder.TryFind(all[..(width * height)], width, height, scale, out left, out right, out top)
-                && y + top > fullHeight / 2; // in a short window, the edge under the title bar is not a bar
+            all = all[..(width * height)];
+            count = LedgeFinder.FindAll(all, width, height, scale, found);
+            for (int i = 0; i < known.Length; i++) still[i] = LedgeFinder.StillThere(all, width, height, scale, known[i] with { Y = known[i].Y - skipped });
         }
         SelectObject(dc, old);
         DeleteObject(bitmap);
         DeleteDC(dc);
-        return new(h, bounds, found, left, right, bounds.Height - height + top);
+        var bars = new Bar[count];
+        for (int i = 0; i < count; i++) bars[i] = found[i] with { Y = found[i].Y + skipped };
+        return new(h, bounds.Width, bounds.Height, bars, known, still);
     }
 }

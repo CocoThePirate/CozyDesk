@@ -6,7 +6,7 @@ namespace CozyDesk.Core;
 
 public enum Weather { Snow, Sakura, Autumn, Rain, Fireflies }
 public enum FrameMode { Eco, Balanced, Smooth }
-public enum CompanionKind { Cat, Fox, Mug, RedPanda, Owl }
+public enum CompanionKind { Cat, Fox, Mug, RedPanda, Owl, Frog, Capybara }
 public enum Theme { WarmEspresso, FrostedMorning }
 
 /// <summary>Everything a preset captures: how the weather looks and moves.</summary>
@@ -73,6 +73,8 @@ public sealed record Companion
     public double Size { get; set; } = 1;
     /// <summary>Redraw with more pixels when large, instead of enlarging the small sprite.</summary>
     public bool Detailed { get; set; } = true;
+    /// <summary>Now and then yawn, stretch or chase something.</summary>
+    public bool Antics { get; set; } = true;
     /// <summary>0 (left end of the taskbar) to 1 (right end).</summary>
     public double Position { get; set; } = 0.82;
 }
@@ -108,6 +110,47 @@ public sealed record Mirror
     }
 }
 
+/// <summary>Animals that suit the weather and cross the screen now and then.</summary>
+public sealed record SeasonalVisitors
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>Multiplier, 0.5 to 3. At 1 they are a little smaller than the companion.</summary>
+    public double Size { get; set; } = 1;
+    /// <summary>The most that arrive together, 1 to 12.</summary>
+    public int Group { get; set; } = 5;
+    /// <summary>Roughly how long between visits, 1 to 30.</summary>
+    public double Minutes { get; set; } = 5;
+
+    public void Sanitize()
+    {
+        Size = Limits.Clamp(Size, 0.5, 3, 1);
+        Group = Math.Clamp(Group, 1, Visitors.MaxGroup);
+        Minutes = Limits.Clamp(Minutes, 1, 30, 5);
+    }
+}
+
+/// <summary>Companions that fly. Any mix of them can be chosen, and they take the place of the one on the taskbar.</summary>
+public sealed record FlyingFriends
+{
+    public bool Butterfly { get; set; }
+    public bool Bee { get; set; }
+    public bool Bird { get; set; }
+    /// <summary>Middle of their area, 0 to 1 across the screen and down to the taskbar.</summary>
+    public double AreaX { get; set; } = 0.78;
+    public double AreaY { get; set; } = 0.55;
+    /// <summary>How much of the screen's width and height the area spans, 0.15 to 1.</summary>
+    public double AreaSize { get; set; } = 0.35;
+
+    [JsonIgnore] public bool Any => Butterfly || Bee || Bird;
+
+    public void Sanitize()
+    {
+        AreaX = Limits.Clamp(AreaX, 0, 1, 0.78);
+        AreaY = Limits.Clamp(AreaY, 0, 1, 0.55);
+        AreaSize = Limits.Clamp(AreaSize, 0.15, 1, 0.35);
+    }
+}
+
 public sealed record CozyConfig
 {
     public const int CurrentVersion = 2;
@@ -131,6 +174,8 @@ public sealed record CozyConfig
     /// <summary>Pause below this charge while unplugged. 0 turns the rule off.</summary>
     public int BatteryThreshold { get; set; } = 20;
     public Companion Companion { get; set; } = new();
+    public SeasonalVisitors Visitors { get; set; } = new();
+    public FlyingFriends Friends { get; set; } = new();
     public Sound Sound { get; set; } = new();
     public string Hotkey { get; set; } = Core.Hotkey.Default;
     public bool StartWithWindows { get; set; }
@@ -153,6 +198,10 @@ public sealed record CozyConfig
         if (!Enum.IsDefined(Companion.Kind)) Companion.Kind = CompanionKind.Cat;
         Companion.Size = Limits.Clamp(Companion.Size, 1, 4, 1);
         Companion.Position = Limits.Clamp(Companion.Position, 0, 1, 0.82);
+        Visitors ??= new();
+        Visitors.Sanitize();
+        Friends ??= new();
+        Friends.Sanitize();
         Sound ??= new();
         Sound.Volume = Limits.Clamp(Sound.Volume, 0, 100, 40);
         Sound.Rain = Limits.Clamp(Sound.Rain, 0, 100, 60);

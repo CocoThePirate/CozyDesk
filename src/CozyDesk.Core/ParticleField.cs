@@ -50,6 +50,14 @@ public sealed class ParticleField
     bool _autoMelt = true;
     float _carried, _sweepTime, _puffDebt;
 
+    // A sweep does the taskbar first and then visits each ledge with something on it, lowest first.
+    enum SweepStage : byte { Drive, Leave, Arrive }
+    SweepStage _stage;
+    bool _sweepOnLedge;
+    Ledge _sweepLedge;
+    readonly Ledge[] _swept = new Ledge[16];
+    int _sweptCount;
+
     public ParticleField(uint seed = 0x9E3779B9) => _rng = seed == 0 ? 1 : seed;
 
     public int Count { get; private set; }
@@ -84,6 +92,12 @@ public sealed class ParticleField
     /// <summary>True while the tractor or the raker is crossing the screen.</summary>
     public bool Sweeping { get; private set; }
     public Sweeper Sweeper { get; private set; }
+    /// <summary>Hanging from balloons on the way to or from a window, rather than working.</summary>
+    public bool SweepFlying => Sweeping && _stage != SweepStage.Drive;
+    /// <summary>What the sweeper stands on: the taskbar, a ledge, or thin air while flying.</summary>
+    public float SweepY { get; private set; }
+    /// <summary>Screen pixels per art pixel.</summary>
+    public float SweepCell => Math.Max(1, MathF.Round(SweeperArt.PixelSize * Scale));
     /// <summary>Where the plow or rake touches the ground.</summary>
     public float SweepX { get; private set; }
     public int SweepFrame => (int)(_sweepTime * 12) % SweeperArt.Frames;
@@ -136,8 +150,9 @@ public sealed class ParticleField
         if (Sweeping || _weather is Weather.Rain or Weather.Fireflies) return;
         Sweeper = _weather == Weather.Snow ? Sweeper.Tractor : Sweeper.Raker;
         Sweeping = true;
-        SweepX = 0;
-        _carried = _sweepTime = _puffDebt = 0;
+        SweepX = _carried = _sweepTime = _puffDebt = 0;
+        SweepY = Ground;
+        (_stage, _sweepOnLedge, _sweptCount) = (SweepStage.Drive, false, 0);
     }
 
     /// <summary>
@@ -284,7 +299,7 @@ public sealed class ParticleField
                 return p.Age < p.Life;
             case Motion.Settled:
                 if ((_autoMelt && p.Age > p.Life) || !scene.Accumulate) p.Dying = true;
-                else if (Sweeping && p.X <= SweepX) { if (p.OnLedge) p.Dying = true; else Gather(ref p); }
+                else if (UnderRake(p)) Gather(ref p);
                 return true;
             case Motion.Puff:
                 p.VY += 520 * Scale * dt;
@@ -294,10 +309,19 @@ public sealed class ParticleField
                 return p.Age < p.Life;
             case Motion.Raked:
                 if (!Sweeping) return false;
+                if (_stage != SweepStage.Drive)
+                {
+                    // Tipped over the end of the ledge.
+                    p.Motion = Motion.Falling;
+                    p.Dying = true;
+                    _settled--;
+                    _falling++;
+                    return true;
+                }
                 // Ride along in a heap at the rake's teeth, tumbling a little.
                 float heap = Math.Min(30, 5 + _carried * 0.12f) * Scale, lean = p.Drift / (44 * Scale);
                 p.X = SweepX + p.Drift;
-                p.Y = Ground - p.VY * heap * (1 - lean * lean) - p.Size * 0.15f;
+                p.Y = SweepY - p.VY * heap * (1 - lean * lean) - p.Size * 0.15f;
                 p.Rotation += p.Spin * 2.5f * dt;
                 return true;
         }
@@ -488,50 +512,126 @@ public sealed class ParticleField
     void Gather(ref Particle p)
     {
         p.Motion = Motion.Raked;
+        p.OnLedge = false;
         p.Drift = Range(-8, 34) * Scale;
         p.VY = Next();
         _carried++;
     }
 
+    bool UnderRake(in Particle p) =>
+        Sweeping && _stage == SweepStage.Drive && p.X <= SweepX && p.OnLedge == _sweepOnLedge
+        && (!_sweepOnLedge || (p.X >= _sweepLedge.Left - 4 && Math.Abs(p.Y - _sweepLedge.Y) < 16 * Scale));
+
     void Sweep(float dt, float sizeScale)
     {
-        bool tractor = Sweeper == Sweeper.Tractor;
         _sweepTime += dt;
+        int ledge = _sweepOnLedge ? CurrentSweepLedge() : -1;
+        switch (_stage)
+        {
+            case SweepStage.Leave:
+                SweepY -= Math.Min(760, 160 + _sweepTime * 520) * Scale * dt;
+                SweepX += 30 * Scale * dt;
+                if (SweepY < -6 * Scale) VisitNextLedge();
+                return;
+            case SweepStage.Arrive:
+                if (ledge < 0) { Leave(); return; } // the window went away
+                SweepY += Math.Clamp((_sweepLedge.Y - SweepY) / Scale * 3.2f, 70, 900) * Scale * dt;
+                if (SweepY < _sweepLedge.Y) return;
+                SweepY = _sweepLedge.Y;
+                _stage = SweepStage.Drive;
+                Shed(_ledgePile, ledge, SweepY, Column(_sweepLedge.Left), Column(SweepX)); // whatever it landed on
+                return;
+        }
+        if (_sweepOnLedge && ledge < 0) { Leave(); return; }
+
+        bool tractor = Sweeper == Sweeper.Tractor;
         // The rake moves in strokes; the tractor just trundles.
         float speed = tractor ? 210 : 165 * (0.65f + 0.7f * MathF.Abs(MathF.Sin(_sweepTime * 4.2f)));
-        float before = SweepX;
-        SweepX += speed * Scale * dt;
+        float before = SweepX, end = _sweepOnLedge ? _sweepLedge.Right : Width;
+        SweepX += speed * (_sweepOnLedge ? 1.25f : 1) * Scale * dt;
 
-        if (tractor && HasPile)
+        if (tractor && (_sweepOnLedge ? HasLedgeSnow : HasPile))
         {
-            for (int i = Column(before - 30 * Scale), last = Column(SweepX); i <= last; i++)
+            var pile = _sweepOnLedge ? _ledgePile.AsSpan(ledge * _columns, _columns) : _pile.AsSpan();
+            float start = _sweepOnLedge ? _sweepLedge.Left : 0, deepest = _sweepOnLedge ? MaxLedgePile : MaxPile;
+            for (int i = Column(Math.Max(start, before - 30 * Scale)), last = Column(Math.Min(SweepX, end)); i <= last; i++)
             {
-                if (i * PileColumnWidth >= before) _carried += _pile[i] * PileColumnWidth / (Scale * Scale);
-                _pile[i] = 0;
+                if (i * PileColumnWidth >= before) _carried += pile[i] * PileColumnWidth / (Scale * Scale);
+                pile[i] = 0;
             }
-            if (SweepX < Width)
+            if (SweepX < end)
             {
                 // Snow mounds up ahead of the blade and travels with it.
-                float heap = Math.Min(MaxPile, (6 + MathF.Sqrt(_carried) * 0.28f) * Scale), reach = 40 * Scale;
-                for (int i = Column(SweepX) + 1, last = Column(SweepX + reach); i <= last; i++)
+                float heap = Math.Min(deepest, (6 + MathF.Sqrt(_carried) * 0.28f) * Scale), reach = 40 * Scale;
+                for (int i = Column(SweepX) + 1, last = Column(Math.Min(end, SweepX + reach)); i <= last; i++)
                 {
                     float along = (i * PileColumnWidth - SweepX) / reach;
-                    _pile[i] = Math.Max(_pile[i], heap * (1 - along * along));
+                    pile[i] = Math.Max(pile[i], heap * (1 - along * along));
                 }
                 for (_puffDebt += 26 * dt; _puffDebt >= 1; _puffDebt--)
                     if (_splashes < MaxSplashes && Count < Capacity) AddPuff(sizeScale);
             }
         }
-        for (int l = 0; l < _ledgeCount; l++)
-            if (SweepX >= _ledges[l].Left && before <= _ledges[l].Right)
-                Shed(_ledgePile, l, _ledges[l].Y, Column(_ledges[l].Left), Column(Math.Min(SweepX, _ledges[l].Right)));
-        // Finished once the machine itself has left the screen, taking its heap along.
-        if (SweepX > Width + (SweeperArt.Blade + 4) * SweeperArt.PixelSize * Scale) Sweeping = false;
+        if (_sweepOnLedge && SweepX >= end)
+        {
+            if (tractor) // over the edge it goes
+                for (int i = 0; i < 16 && _splashes < MaxSplashes && Count < Capacity; i++)
+                    AddClump(end + Range(-6, 10) * Scale, SweepY - Range(2, 14) * Scale, Range(20, 130), -Range(10, 110), Range(5, 10) * Scale);
+            Leave();
+        }
+        // On the taskbar it is done once the machine itself has left the screen, taking its heap along.
+        else if (!_sweepOnLedge && SweepX > Width + (SweeperArt.Blade + 2) * SweepCell) VisitNextLedge();
+    }
+
+    void Leave() => (_stage, _sweepTime, _carried) = (SweepStage.Leave, 0, 0);
+
+    /// <summary>The ledge being swept, wherever it is in the list now, or -1 if its window moved away.</summary>
+    int CurrentSweepLedge()
+    {
+        for (int i = 0; i < _ledgeCount; i++)
+            if (SamePlace(_ledges[i], _sweepLedge))
+            {
+                _sweepLedge = _ledges[i];
+                return i;
+            }
+        return -1;
+    }
+
+    static bool SamePlace(in Ledge a, in Ledge b) => a.Owner == b.Owner && Math.Abs(a.Y - b.Y) <= 4 && a.Left < b.Right && a.Right > b.Left;
+
+    void VisitNextLedge()
+    {
+        int next = -1;
+        for (int i = 0; i < _ledgeCount; i++)
+        {
+            if (!NeedsSweeping(i) || (next >= 0 && _ledges[i].Y <= _ledges[next].Y)) continue;
+            bool done = false;
+            for (int j = 0; j < _sweptCount && !done; j++) done = SamePlace(_swept[j], _ledges[i]);
+            if (!done) next = i;
+        }
+        if (next < 0 || _sweptCount >= _swept.Length)
+        {
+            Sweeping = false;
+            return;
+        }
+        (_stage, _sweepOnLedge, _sweepLedge, _carried) = (SweepStage.Arrive, true, _ledges[next], 0);
+        _swept[_sweptCount++] = _sweepLedge;
+        // Land with the back wheels at the near end, or as close as a short ledge allows.
+        SweepX = _sweepLedge.Left + Math.Min(SweeperArt.Blade * SweepCell, (_sweepLedge.Right - _sweepLedge.Left) * 0.8f);
+        SweepY = -6 * Scale;
+    }
+
+    bool NeedsSweeping(int ledge)
+    {
+        if (_ledgeLitter[ledge] > 0) return true;
+        if (Sweeper != Sweeper.Tractor) return false;
+        foreach (float depth in LedgePile(ledge)) if (depth > 1.5f * Scale) return true;
+        return false;
     }
 
     void AddPuff(float sizeScale)
     {
-        float x = SweepX + Range(-4, 14) * Scale, y = Ground - Range(6, 22) * Scale;
+        float x = SweepX + Range(-4, 14) * Scale, y = SweepY - Range(4, _sweepOnLedge ? 14 : 22) * Scale;
         AddClump(x, y, Range(40, 190), -Range(70, 210), Range(4, 9) * sizeScale);
     }
 

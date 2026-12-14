@@ -23,7 +23,13 @@ public sealed class LedgeTests
             for (int x = left; x < right; x += 9) Box(x, top + x % 4, x + 5, top + 12, colour);
             return this;
         }
-        public (int, int, int)? Find() => LedgeFinder.TryFind(Px, W, H, 1, out int l, out int r, out int y) ? (l, r, y) : null;
+        public Bar[] All()
+        {
+            var found = new Bar[LedgeFinder.MaxBars];
+            return found[..LedgeFinder.FindAll(Px, W, H, 1, found)];
+        }
+        /// <summary>The lowest one.</summary>
+        public (int, int, int)? Find() => All() is [.., var b] ? (b.Left, b.Right, b.Y) : null;
     }
 
     static void At((int L, int R, int Y)? found, int left, int right, int y)
@@ -57,8 +63,44 @@ public sealed class LedgeTests
     }
 
     [Fact]
-    public void Prefers_the_docked_bar_to_a_code_block_scrolling_past()
-        => At(new Picture(0xFF262624).Box(200, 10, 1000, 80, 0xFF1A1A18).Outline(200, 130, 1000, 200, 0xFF606060, 0xFF30302E).Find(), 200, 1000, 130);
+    public void Finds_several_boxes_but_not_the_buttons_inside_them()
+    {
+        var all = new Picture(0xFF262624).Box(200, 10, 1000, 80, 0xFF1A1A18).Box(300, 30, 600, 70, 0xFF404040)
+            .Outline(200, 130, 1000, 200, 0xFF606060, 0xFF30302E).Box(220, 150, 600, 195, 0xFF505050).All();
+        Assert.Equal([10, 130], all.Select(b => b.Y));
+    }
+
+    [Fact]
+    public void Text_scrolling_behind_a_chat_box_changes_nothing()
+    {
+        var plain = new Picture(0xFF262624).Outline(200, 100, 1000, 190, 0xFF606060, 0xFF30302E).Find()!.Value;
+        for (int offset = 0; offset < 24; offset++)
+        {
+            var busy = new Picture(0xFF262624);
+            for (int y = offset - 24; y < 100; y += 24) busy.Text(200, Math.Max(0, y), 780, 0xFFC0C0C0);
+            busy.Outline(200, 100, 1000, 190, 0xFF606060, 0xFF30302E);
+            // It may be missed for one frame while letters touch the edge, but then the known bar holds.
+            Assert.True(LedgeFinder.StillThere(busy.Px, W, H, 1, new(plain.Item1, plain.Item2, 100)));
+            if (busy.Find() is { } seen) Assert.Equal((plain.Item1, plain.Item2), (seen.Item1, seen.Item2));
+        }
+    }
+
+    [Fact]
+    public void Text_close_above_a_chat_box_does_not_hide_it()
+    {
+        var p = new Picture(0xFF262624).Text(200, 82, 560, 0xFFC0C0C0).Outline(200, 100, 1000, 190, 0xFF606060, 0xFF30302E);
+        At(p.Find(), 200, 1000, 100);
+    }
+
+    [Fact]
+    public void A_known_bar_survives_a_menu_in_front_but_not_scrolling_away()
+    {
+        Bar known = new(206, 994, 100);
+        var menu = new Picture(0xFF262624).Box(200, 100, 1000, 190, 0xFF30302E).Box(210, 40, 560, 180, 0xFF404040);
+        Assert.True(LedgeFinder.StillThere(menu.Px, W, H, 1, known));
+        Assert.False(LedgeFinder.StillThere(new Picture(0xFF262624).Box(200, 70, 1000, 160, 0xFF30302E).Px, W, H, 1, known));
+        Assert.False(LedgeFinder.StillThere(new Picture(0xFF262624).Px, W, H, 1, known with { Y = 1 }));
+    }
 
     [Fact]
     public void Ignores_tables_text_lines_and_small_buttons()
@@ -92,7 +134,8 @@ public sealed class LedgeTests
                 uint c = (uint)random.Next();
                 for (int r = y; r < y + bh; r++) px.AsSpan(r * w + x, bw).Fill(c);
             }
-            if (LedgeFinder.TryFind(px, w, h, 1 + i % 3 * 0.5f, out int left, out int right, out int top)) Assert.True(left >= 0 && right <= w && left < right && top < h);
+            var found = new Bar[LedgeFinder.MaxBars];
+            foreach (var b in found[..LedgeFinder.FindAll(px, w, h, 1 + i % 3 * 0.5f, found)]) Assert.True(b.Left >= 0 && b.Right <= w && b.Left < b.Right && b.Y < h);
         }
     }
 
@@ -187,13 +230,49 @@ public sealed class LedgeTests
     [Theory]
     [InlineData(Weather.Snow)]
     [InlineData(Weather.Autumn)]
-    public void Sweeping_clears_ledges_too(Weather weather)
+    public void Sweeping_does_the_taskbar_first_and_then_each_ledge(Weather weather)
     {
-        var f = Field(weather, 30, Bar);
+        Ledge upper = new(8, 100, 700, 560);
+        var f = Field(weather, 30, upper, Bar);
+        var scene = new Scene { Weather = weather };
+        int Litter(Ledge l) => f.Particles.ToArray().Count(p => p.OnLedge && !p.Dying && Math.Abs(p.Y - l.Y) < 20);
+        float Amount(int i, Ledge l) => weather == Weather.Snow ? f.LedgePile(i).ToArray().Max() : Litter(l);
+        // Nothing new falls from here on, and nothing melts.
+        void Until(Func<bool> done)
+        {
+            for (int i = 0; i < 60 * 30 && !done(); i++) f.Update(1 / 30f, scene, 0, false);
+            Assert.True(done());
+        }
+        Assert.True(Amount(0, upper) > 3 && Amount(1, Bar) > 3);
         f.StartSweep();
-        while (f.Sweeping && f.SweepX < 1300) Run(f, weather, 1 / 30f);
-        Assert.True(f.LedgePile(0)[220..500].ToArray().Average() < 1);
-        Assert.DoesNotContain(f.Particles.ToArray(), p => p.OnLedge && !p.Dying && p.X < 1000);
+        Until(() => f.SweepX > 1500);
+        Assert.False(f.SweepFlying);
+        Assert.True(Amount(0, upper) > 3 && Amount(1, Bar) > 3, "the taskbar pass must leave windows alone");
+
+        Until(() => f.SweepFlying);
+        Until(() => f.Sweeping && !f.SweepFlying);
+        Assert.Equal(Bar.Y, f.SweepY); // the lower one first
+        Until(() => f.SweepFlying);
+        Assert.True(Amount(1, Bar) < 2);
+        Assert.True(Amount(0, upper) > 3, "the other window waits its turn");
+
+        Until(() => f.Sweeping && !f.SweepFlying);
+        Assert.Equal(upper.Y, f.SweepY);
+        Until(() => !f.Sweeping);
+        Assert.True(Amount(0, upper) < 2);
+    }
+
+    [Fact]
+    public void Sweeper_gives_up_on_a_window_that_moves_away()
+    {
+        var f = Field(Weather.Snow, 30, Bar);
+        f.StartSweep();
+        var scene = new Scene();
+        for (int i = 0; i < 3000 && !(f.SweepFlying && f.SweepY > 300); i++) f.Update(1 / 30f, scene, 0, false);
+        Assert.True(f.SweepFlying);
+        f.SetLedges([]);
+        for (int i = 0; i < 300 && f.Sweeping; i++) f.Update(1 / 30f, scene, 0, false);
+        Assert.False(f.Sweeping);
     }
 
     [Fact]

@@ -171,23 +171,52 @@ public partial class ControlWindow : Window
         Toggle(touches, "Fairy lights", "Strung along the top of the screen", () => _config.Scene.FairyLights, v => _config.Scene.FairyLights = v);
 
         var pet = Card(ExtrasPage);
-        Toggle(pet, "Desk companion", "Drag to move, click to pet, right-click to hide", () => _config.Companion.Visible, v => _config.Companion.Visible = v);
-        var pets = new UniformGrid { Rows = 1, Margin = new(-3, 8, -3, 2) };
-        foreach (var kind in Enum.GetValues<CompanionKind>())
+        Toggle(pet, "Desk companion", "Pick one for the taskbar, or any mix of the flyers", () => _config.Companion.Visible, v => _config.Companion.Visible = v);
+        var pets = new UniformGrid { Columns = 5, Margin = new(-4, 8, -4, 2) };
+        void Pet(string name, Image portrait, Func<bool> chosen, Action<bool> choose)
         {
-            var tile = new RadioButton
+            var tile = new ToggleButton
             {
-                Style = (Style)FindResource("Tile"), GroupName = "Companion",
-                Content = new StackPanel { Children = { Portrait(kind), new TextBlock { Text = NameOf(kind), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center } } },
+                Style = (Style)FindResource("TileToggle"),
+                Content = new StackPanel { Children = { portrait, new TextBlock { Text = name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center } } },
             };
-            AutomationProperties.SetName(tile, NameOf(kind));
-            OnUserCheck(tile, _ => { _config.Companion.Kind = kind; _config.Companion.Visible = true; Refresh(); });
-            _refresh.Add(() => tile.IsChecked = _config.Companion.Kind == kind);
+            AutomationProperties.SetName(tile, name);
+            OnUserCheck(tile, on => { choose(on); if (on) _config.Companion.Visible = true; Refresh(); });
+            _refresh.Add(() => tile.IsChecked = chosen());
             pets.Children.Add(tile);
         }
+        foreach (var kind in Enum.GetValues<CompanionKind>())
+            Pet(NameOf(kind), Portrait(kind), () => !_config.Friends.Any && _config.Companion.Kind == kind, _ =>
+            {
+                _config.Companion.Kind = kind;
+                _config.Friends = _config.Friends with { Butterfly = false, Bee = false, Bird = false };
+            });
+        Pet("Butterfly", Portrait(Animal.Butterfly), () => _config.Friends.Butterfly, on => _config.Friends.Butterfly = on);
+        Pet("Bee", Portrait(Animal.Bee), () => _config.Friends.Bee, on => _config.Friends.Bee = on);
+        Pet("Bird", Portrait(Animal.Songbird), () => _config.Friends.Bird, on => _config.Friends.Bird = on);
         pet.Children.Add(pets);
+        BuildArea(pet);
+        var tips = Note("");
+        tips.Margin = new(0, 4, 0, 4);
+        pet.Children.Add(tips);
+        _refresh.Add(() => tips.Text = _config.Friends.Any ? "Pick a taskbar companion to swap back" : "Drag it to move, click to pet, right-click to hide");
         Slider(pet, "Size", 1, 4, 0.25, v => $"{v:0.##}×", () => _config.Companion.Size, v => _config.Companion.Size = v);
         Toggle(pet, "Extra detail when large", $"Redrawn with more pixels from {CompanionArt.DetailedFrom:0.#}× up", () => _config.Companion.Detailed, v => _config.Companion.Detailed = v);
+        Toggle(pet, "Idle antics", "Now and then a yawn, a stretch or a chase. The owl hoots at midnight if sound is on", () => _config.Companion.Antics, v => _config.Companion.Antics = v);
+
+        var visitors = Card(ExtrasPage);
+        Toggle(visitors, "Seasonal visitors", "Animals that suit the weather fly over or wander past", () => _config.Visitors.Enabled, v => _config.Visitors.Enabled = v);
+        Slider(visitors, "Their size", 0.5, 3, 0.1, v => $"{v:0.0}×", () => _config.Visitors.Size, v => _config.Visitors.Size = v);
+        Slider(visitors, "Group size", 1, Visitors.MaxGroup, 1, v => v == 1 ? "One" : $"Up to {v:0}", () => _config.Visitors.Group, v => _config.Visitors.Group = (int)v);
+        Slider(visitors, "How often", 1, 30, 1, v => $"{v:0} min", () => _config.Visitors.Minutes, v => _config.Visitors.Minutes = v);
+        var summon = new Button { Style = (Style)FindResource("PillButton"), Content = "Call some over", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 2) };
+        summon.Click += (_, _) =>
+        {
+            if (_push.IsEnabled) Push();
+            if (_engine != 0) Native.PostMessageW(_engine, Ipc.Command, Ipc.Visit, 0);
+        };
+        visitors.Children.Add(summon);
+
 
         var sound = Card(ExtrasPage);
         Toggle(sound, "Ambient sound", "Synthesized live, no audio files", () => !_config.Sound.Muted, v => _config.Sound.Muted = !v);
@@ -216,6 +245,8 @@ public partial class ControlWindow : Window
         Toggle(pause, "Pause for fullscreen apps", "Games and films get the screen to themselves", () => _config.PauseOnFullscreen, v => _config.PauseOnFullscreen = v);
         Toggle(pause, "Pause in battery saver", null, () => _config.PauseOnBatterySaver, v => _config.PauseOnBatterySaver = v);
         Slider(pause, "Pause on battery below", 0, 100, 5, v => v == 0 ? "Never" : $"{v:0}%", () => _config.BatteryThreshold, v => _config.BatteryThreshold = (int)v);
+
+        BuildUpdates(Card(SystemPage));
 
         var general = Card(SystemPage);
         Toggle(general, "Start with Windows", null, () => _config.StartWithWindows, v => _config.StartWithWindows = v);
@@ -281,6 +312,104 @@ public partial class ControlWindow : Window
     bool Mirroring => _config.LocalWeather.Active;
     Scene Showing => Mirroring ? _shown : _config.Scene;
     static string NameOf(CompanionKind kind) => kind == CompanionKind.RedPanda ? "Red panda" : kind.ToString();
+
+    /// <summary>A little map of the screen to say where the flyers should stay. Shown only when one is chosen.</summary>
+    void BuildArea(StackPanel card)
+    {
+        var details = new StackPanel { Margin = new(0, 6, 0, 4) };
+        card.Children.Add(details);
+
+        const double mapWidth = 216;
+        var map = new Canvas { Width = mapWidth, ClipToBounds = true, Cursor = Cursors.Hand, Margin = new(0, 8, 0, 4) };
+        map.SetResourceReference(Panel.BackgroundProperty, "Raised");
+        AutomationProperties.SetName(map, "Where they stay");
+        var area = new Border { CornerRadius = new(5), BorderThickness = new(1.5), IsHitTestVisible = false };
+        area.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        area.SetResourceReference(Border.BackgroundProperty, "Track");
+        map.Children.Add(area);
+
+        void Place()
+        {
+            var f = _config.Friends;
+            (area.Width, area.Height) = (map.Width * f.AreaSize, map.Height * f.AreaSize);
+            Canvas.SetLeft(area, Math.Clamp(map.Width * f.AreaX - area.Width / 2, 0, map.Width - area.Width));
+            Canvas.SetTop(area, Math.Clamp(map.Height * f.AreaY - area.Height / 2, 0, map.Height - area.Height));
+        }
+        void MoveTo(Point p)
+        {
+            double half = _config.Friends.AreaSize / 2;
+            _config.Friends.AreaX = Math.Round(Math.Clamp(p.X / map.Width, half, 1 - half), 3);
+            _config.Friends.AreaY = Math.Round(Math.Clamp(p.Y / map.Height, half, 1 - half), 3);
+            Place();
+            Edited();
+        }
+        map.MouseLeftButtonDown += (_, e) => { map.CaptureMouse(); MoveTo(e.GetPosition(map)); e.Handled = true; };
+        map.MouseMove += (_, e) => { if (map.IsMouseCaptured) MoveTo(e.GetPosition(map)); };
+        map.MouseLeftButtonUp += (_, _) => map.ReleaseMouseCapture();
+        details.Children.Add(Label("Where they stay"));
+        details.Children.Add(Note("Drag the box around this map of your screen"));
+        details.Children.Add(map);
+        Slider(details, "Area", 0.15, 1, 0.05, v => v >= 1 ? "All" : $"{v * 100:0}%", () => _config.Friends.AreaSize, v => { _config.Friends.AreaSize = v; Place(); });
+        _refresh.Add(() =>
+        {
+            var displays = Displays.List();
+            int home = Displays.HomeIndex(displays, _config.Monitor);
+            map.Height = home >= 0 && home < displays.Count ? mapWidth * displays[home].Bounds.Height / displays[home].Bounds.Width : mapWidth * 0.5625;
+            Place();
+            details.Visibility = _config.Friends.Any ? Visibility.Visible : Visibility.Collapsed;
+        });
+    }
+
+    /// <summary>Asks GitHub only when the button is pressed. Downloading is left to the browser.</summary>
+    void BuildUpdates(StackPanel card)
+    {
+        var current = typeof(ControlWindow).Assembly.GetName().Version ?? new(0, 0, 0);
+        var check = new Button { Style = (Style)FindResource("PillButton"), Content = "Check for updates" };
+        Row(card, "Version", null, check);
+        AutomationProperties.SetName(check, "Check for updates");
+        var status = Note($"You have CozyDesk {UpdateCheck.Trim(current)}");
+        card.Children.Add(status);
+
+        var headline = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var get = new Button { Style = (Style)FindResource("PillButton"), Content = "Download", Margin = new(0, 0, 8, 0) };
+        var news = new Button { Style = (Style)FindResource("PillButton"), Content = "What's new" };
+        var banner = new Border
+        {
+            CornerRadius = new(8), BorderThickness = new(1.5), Padding = new(12, 9, 12, 10), Margin = new(0, 10, 0, 4), Visibility = Visibility.Collapsed,
+            Child = new StackPanel
+            {
+                Children =
+                {
+                    headline, Note("Open the installer once it has downloaded. Your settings are kept."),
+                    new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 8, 0, 0), Children = { get, news } },
+                },
+            },
+        };
+        banner.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        card.Children.Add(banner);
+
+        Release? latest = null;
+        get.Click += (_, _) => Open(latest?.Installer is { Length: > 0 } msi ? msi : latest?.Page);
+        news.Click += (_, _) => Open(latest?.Page);
+        check.Click += async (_, _) =>
+        {
+            check.IsEnabled = false;
+            status.Text = "Checking…";
+            var answer = await SkyWatch.Fetch(UpdateCheck.Url);
+            check.IsEnabled = true;
+            latest = answer is null ? null : UpdateCheck.Parse(answer);
+            bool newer = latest is not null && UpdateCheck.IsNewer(latest, current);
+            banner.Visibility = newer ? Visibility.Visible : Visibility.Collapsed;
+            headline.Text = $"CozyDesk {latest?.Version} is out";
+            status.Text = latest is null ? "Couldn't reach GitHub. Try again in a little while."
+                : newer ? $"You have CozyDesk {UpdateCheck.Trim(current)}" : $"You have the latest version, {UpdateCheck.Trim(current)}";
+        };
+
+        static void Open(string? url)
+        {
+            if (url is not null) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+        }
+    }
 
     /// <summary>The place is typed by the user rather than detected, so nothing is looked up until they ask.</summary>
     void BuildLocalWeather(StackPanel card)
@@ -426,8 +555,20 @@ public partial class ControlWindow : Window
     {
         var pixels = new uint[CompanionArt.Width * CompanionArt.Height];
         CompanionArt.Compose(pixels, kind, Weather.Fireflies, 5, -1000);
-        var bitmap = BitmapSource.Create(CompanionArt.Width, CompanionArt.Height, 96, 96, PixelFormats.Pbgra32, null, pixels, CompanionArt.Width * 4);
-        var image = new Image { Source = bitmap, Width = CompanionArt.Width * 2, Height = CompanionArt.Height * 2, Margin = new(0, -4, 0, 4) };
+        return Picture(pixels, CompanionArt.Width, CompanionArt.Height, 2, new(0, -4, 0, 4));
+    }
+
+    static Image Portrait(Animal kind)
+    {
+        var pixels = new uint[VisitorSprites.Width * VisitorSprites.Height];
+        VisitorSprites.Compose(pixels, kind, kind == Animal.Songbird ? 1 : 0, 0);
+        return Picture(pixels, VisitorSprites.Width, VisitorSprites.Height, 2, new(0, 6, 0, 6));
+    }
+
+    static Image Picture(uint[] pixels, int width, int height, double zoom, Thickness margin)
+    {
+        var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null, pixels, width * 4);
+        var image = new Image { Source = bitmap, Width = width * zoom, Height = height * zoom, Margin = margin };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.NearestNeighbor);
         return image;
     }

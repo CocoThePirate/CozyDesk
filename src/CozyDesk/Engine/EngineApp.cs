@@ -47,6 +47,7 @@ sealed unsafe class EngineApp : IDisposable
     readonly SkyWatch _sky = new();
     readonly LedgeScout _scout = new();
     readonly List<Ledge> _ledges = [];
+    readonly Visitors _visitors = new((uint)Environment.TickCount | 1);
 
     CozyConfig _config;
     /// <summary>What to show: the user's own scene, or the real weather.</summary>
@@ -87,6 +88,8 @@ sealed unsafe class EngineApp : IDisposable
         _tray = new(_hwnd);
         _companion.Moved = x => { _config.Companion.Position = x; Changed(); };
         _companion.HideRequested = () => { _config.Companion.Visible = false; Changed(); };
+
+        _companion.Hooted = _soundscape.Hoot;
 
         RegisterHotkey();
         if (_config.StartWithWindows) ApplyAutostart(); // keeps the path right if the app was moved
@@ -156,7 +159,7 @@ sealed unsafe class EngineApp : IDisposable
         {
             if (now >= _nextCritter)
             {
-                _companion.Tick(_config.Companion.Kind, _dry ? Weather.Fireflies : _scene.Weather, _night);
+                _companion.Tick(_config.Companion.Kind, _dry ? Weather.Fireflies : _scene.Weather, _night, _config.Companion.Antics);
                 _nextCritter = now + 1.0 / _companion.StepsPerSecond;
             }
             next = Math.Min(next, _nextCritter);
@@ -170,7 +173,7 @@ sealed unsafe class EngineApp : IDisposable
     {
         if (Now < _graphicsRetryAt) return false;
         foreach (var s in _screens)
-            if (Active(s) && !(_dry && s.Field.IsEmpty && s.Overlay is not null && !_scene.FairyLights)) return true;
+            if (Active(s) && !(_dry && s.Field.IsEmpty && s.Overlay is not null && !_scene.FairyLights && !(s.Home && (Flyers.Any || _visitors.Busy(Now))))) return true;
         return false;
     }
 
@@ -182,6 +185,7 @@ sealed unsafe class EngineApp : IDisposable
         if (_ramp.IsOff && !_config.Enabled)
         {
             foreach (var s in _screens) s.Field.Clear();
+            _visitors.Clear();
             UpdateVisibility();
             return;
         }
@@ -201,11 +205,13 @@ sealed unsafe class EngineApp : IDisposable
                 s.Field.FrostAllowed = _config.FrostedCorners;
                 s.Field.Update(dt, _scene, _dry ? 0 : _ramp.Value, _config.AutoMelt);
                 s.Overlay ??= new Overlay(_graphics, s.Bounds, s.Scale, s.Field);
-                healthy &= s.Overlay.Render(_scene, _ramp.Value, dt);
+                if (s.Home) UpdateVisitors(s, now, dt);
+                healthy &= s.Overlay.Render(_scene, _ramp.Value, dt, s.Home ? _visitors : null, _config.Visitors.Size, _config.Companion.Size, _config.Companion.Detailed);
                 s.Overlay.Show(true);
                 frosty |= s.Field.Frost > 0;
             }
             if (!frosty) _graphics.DropFrost();
+            if (_visitors.Count == 0) _graphics.DropAnimals();
         }
         catch (Exception e) when (e is SharpGenException or InvalidOperationException) { healthy = false; }
 
@@ -215,6 +221,21 @@ sealed unsafe class EngineApp : IDisposable
             ReleaseGraphics();
             _graphicsRetryAt = now + 2;
         }
+    }
+
+    static readonly FlyingFriends NoFlyers = new();
+    /// <summary>The flying companions, unless the companion is switched off.</summary>
+    FlyingFriends Flyers => _config.Companion.Visible ? _config.Friends : NoFlyers;
+
+    void UpdateVisitors(Screen s, double now, float dt)
+    {
+        var habitat = new Habitat
+        {
+            Width = s.Bounds.Width, Ground = s.Ground - s.Bounds.Top, Scale = s.Scale, Pile = s.Field.Pile,
+            Weather = _scene.Weather, Fair = _dry, Night = _night,
+            CompanionX = _companion.Visible ? _companion.CentreX - s.Bounds.Left : float.NaN,
+        };
+        _visitors.Update(now, dt, habitat, _config.Visitors, Flyers, _config.Companion.Size);
     }
 
     void FindLedges(double now)
@@ -321,7 +342,7 @@ sealed unsafe class EngineApp : IDisposable
             if (!active) s.Overlay?.Show(false);
             if (s.Home) _companion.Place(s.Bounds, s.Ground, s.Scale, _config.Companion);
         }
-        _companion.Show(homeActive && _config.Enabled && _config.Companion.Visible);
+        _companion.Show(homeActive && _config.Enabled && _config.Companion.Visible && !_config.Friends.Any);
         _soundscape.Set(_config.Sound, homeActive && _config.Enabled);
 
         if (any) _hiddenSince = now;
@@ -492,6 +513,7 @@ sealed unsafe class EngineApp : IDisposable
                 if (w == Ipc.OpenSettings) OpenSettings();
                 else if (w == Ipc.Toggle) { _config.Enabled = !_config.Enabled; Changed(); }
                 else if (w == Ipc.Sweep) Sweep();
+                else if (w == Ipc.Visit) _visitors.Summon();
                 else if (w == Ipc.Quit) _quit = true;
                 return true;
             case WM_COPYDATA:
@@ -560,8 +582,9 @@ sealed unsafe class EngineApp : IDisposable
         }
         double elapsed = now - _benchStart, cpu = (Environment.CpuUsage.TotalTime - _benchCpu).TotalSeconds;
         int particles = 0;
-        foreach (var s in _screens) particles += s.Field.Count;
-        FormattableString json = $$"""{"state":"{{_state}}","mode":"{{_config.FrameMode}}","weather":"{{_config.Scene.Weather}}","screens":{{_screens.Count}},"particles":{{particles}},"fps":{{_fps:0.0}},"ramMb":{{PrivateMemoryMb():0.0}},"cpuPercentOfOneCore":{{cpu / elapsed * 100:0.00}},"cpuPercentTaskManager":{{cpu / elapsed / Environment.ProcessorCount * 100:0.000}},"allocatedBytesPerSecond":{{(GC.GetAllocatedBytesForCurrentThread() - _benchAllocated) / elapsed:0}},"collections":{{GC.CollectionCount(0) - _benchCollections}}}""";
+        int ledges = 0;
+        foreach (var s in _screens) { particles += s.Field.Count; ledges += s.Field.Ledges.Length; }
+        FormattableString json = $$"""{"state":"{{_state}}","mode":"{{_config.FrameMode}}","weather":"{{_config.Scene.Weather}}","screens":{{_screens.Count}},"particles":{{particles}},"ledges":{{ledges}},"fps":{{_fps:0.0}},"ramMb":{{PrivateMemoryMb():0.0}},"cpuPercentOfOneCore":{{cpu / elapsed * 100:0.00}},"cpuPercentTaskManager":{{cpu / elapsed / Environment.ProcessorCount * 100:0.000}},"allocatedBytesPerSecond":{{(GC.GetAllocatedBytesForCurrentThread() - _benchAllocated) / elapsed:0}},"collections":{{GC.CollectionCount(0) - _benchCollections}}}""";
         File.WriteAllText(_benchFile, FormattableString.Invariant(json));
         _quit = true;
     }

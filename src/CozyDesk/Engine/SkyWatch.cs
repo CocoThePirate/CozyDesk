@@ -48,6 +48,7 @@ sealed class SkyWatch
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 1 << 20 };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("CozyDesk"); // GitHub insists on a name
             return await http.GetStringAsync(url).ConfigureAwait(false);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return null; }
