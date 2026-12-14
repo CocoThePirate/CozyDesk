@@ -44,8 +44,17 @@ sealed unsafe class EngineApp : IDisposable
     readonly Soundscape _soundscape = new();
     readonly Ramp _ramp = new();
     readonly List<Screen> _screens = [];
+    readonly SkyWatch _sky = new();
+    readonly LedgeScout _scout = new();
+    readonly List<Ledge> _ledges = [];
 
     CozyConfig _config;
+    /// <summary>What to show: the user's own scene, or the real weather.</summary>
+    Scene _scene = new();
+    /// <summary>The real sky is dry, so nothing new falls.</summary>
+    bool _dry;
+    bool _night, _ledgesInUse;
+    string _local = "";
     Graphics? _graphics;
     nint _settings;
     bool _quit, _locked, _displayOff, _hotkeyOk, _inMenu;
@@ -147,7 +156,7 @@ sealed unsafe class EngineApp : IDisposable
         {
             if (now >= _nextCritter)
             {
-                _companion.Tick(_config.Companion.Kind, _config.Scene.Weather);
+                _companion.Tick(_config.Companion.Kind, _dry ? Weather.Fireflies : _scene.Weather, _night);
                 _nextCritter = now + 1.0 / _companion.StepsPerSecond;
             }
             next = Math.Min(next, _nextCritter);
@@ -160,7 +169,8 @@ sealed unsafe class EngineApp : IDisposable
     bool Animating()
     {
         if (Now < _graphicsRetryAt) return false;
-        foreach (var s in _screens) if (Active(s)) return true;
+        foreach (var s in _screens)
+            if (Active(s) && !(_dry && s.Field.IsEmpty && s.Overlay is not null && !_scene.FairyLights)) return true;
         return false;
     }
 
@@ -168,7 +178,7 @@ sealed unsafe class EngineApp : IDisposable
     {
         float dt = (float)Math.Clamp(now - _lastFrame, 0.001, 0.1);
         _lastFrame = now;
-        _ramp.Update(dt, _config.Enabled, _config.Scene.RampSeconds);
+        _ramp.Update(dt, _config.Enabled, _scene.RampSeconds);
         if (_ramp.IsOff && !_config.Enabled)
         {
             foreach (var s in _screens) s.Field.Clear();
@@ -176,21 +186,26 @@ sealed unsafe class EngineApp : IDisposable
             return;
         }
 
+        FindLedges(now);
         bool healthy = true;
         try
         {
             _graphics ??= new Graphics();
+            bool frosty = false;
             float atlasScale = 0;
-            foreach (var s in _screens) atlasScale = Math.Max(atlasScale, s.Scale * (float)_config.Scene.Size);
+            foreach (var s in _screens) atlasScale = Math.Max(atlasScale, s.Scale * (float)_scene.Size);
             _graphics.EnsureAtlas(atlasScale);
             foreach (var s in _screens)
             {
                 if (!Active(s)) continue;
-                s.Field.Update(dt, _config.Scene, _ramp.Value, _config.AutoMelt);
+                s.Field.FrostAllowed = _config.FrostedCorners;
+                s.Field.Update(dt, _scene, _dry ? 0 : _ramp.Value, _config.AutoMelt);
                 s.Overlay ??= new Overlay(_graphics, s.Bounds, s.Scale, s.Field);
-                healthy &= s.Overlay.Render(_config.Scene, _ramp.Value, dt);
+                healthy &= s.Overlay.Render(_scene, _ramp.Value, dt);
                 s.Overlay.Show(true);
+                frosty |= s.Field.Frost > 0;
             }
+            if (!frosty) _graphics.DropFrost();
         }
         catch (Exception e) when (e is SharpGenException or InvalidOperationException) { healthy = false; }
 
@@ -202,9 +217,59 @@ sealed unsafe class EngineApp : IDisposable
         }
     }
 
+    void FindLedges(double now)
+    {
+        bool wanted = _config.SettleOnWindows && !_dry && _scene.Weather != Weather.Fireflies && (_scene.Accumulate || _scene.Weather == Weather.Rain);
+        if (!wanted)
+        {
+            if (!_ledgesInUse) return;
+            _ledgesInUse = false;
+            _scout.Forget();
+            foreach (var s in _screens) s.Field.SetLedges([]);
+            return;
+        }
+        _ledgesInUse = true;
+        float scale = 1;
+        foreach (var s in _screens) if (s.Home) scale = s.Scale;
+        if (!_scout.Update(now, scale)) return;
+        foreach (var s in _screens)
+        {
+            _scout.Fill(_ledges, s.Bounds, s.Ground, s.Scale);
+            s.Field.SetLedges(CollectionsMarshal.AsSpan(_ledges));
+        }
+    }
+
+    /// <summary>Works out what to show from the user's scene and, if they asked for it, the sky outside.</summary>
+    void ChooseScene()
+    {
+        var mirror = _config.LocalWeather;
+        _sky.Update(mirror, Now);
+        int hour = DateTime.Now.Hour;
+        _night = _sky.Current is { } now ? !now.IsDay : hour is < 6 or >= 20;
+        (_dry, _local) = (false, "");
+        if (!mirror.Active) { _scene = _config.Scene; return; }
+
+        string town = mirror.Place.Split(',')[0];
+        if (_sky.Current is not { } sky)
+        {
+            _scene = _config.Scene;
+            _local = _sky.Failed ? $"Can't reach the weather for {town}; showing yours" : $"Checking the weather in {town}…";
+            return;
+        }
+        _local = $"{LocalWeather.Describe(sky)} in {town}";
+        if (LocalWeather.ToScene(sky, _config.Scene) is { } real) _scene = real;
+        else if (mirror.OwnSceneWhenDry) _scene = _config.Scene;
+        else
+        {
+            // Keep the last weather's settings, so snow already on the taskbar can stay there.
+            _dry = true;
+            _scene = _config.Scene with { Weather = _scene.Weather, Density = 1 };
+        }
+    }
+
     void Sweep()
     {
-        if (!_config.Enabled || !_config.Scene.CanSweep) return;
+        if (!_config.Enabled || !_scene.CanSweep) return;
         foreach (var s in _screens) if (Active(s)) s.Field.StartSweep();
     }
 
@@ -229,6 +294,7 @@ sealed unsafe class EngineApp : IDisposable
             s.Field.SetBounds(s.Bounds.Width, s.Bounds.Height, s.Ground - s.Bounds.Top, s.Scale);
             s.Fullscreen = HasFullscreenWindow(s);
         }
+        ChooseScene();
         UpdateVisibility();
 
         double now = Now, elapsed = now - _statAt;
@@ -386,6 +452,7 @@ sealed unsafe class EngineApp : IDisposable
         {
             Config = _config, Fps = _fps, RamMb = PrivateMemoryMb(), CpuPercent = _cpuPercent,
             Particles = particles, State = _state, HotkeyOk = _hotkeyOk,
+            Scene = _scene, Falling = !_dry, Local = _local,
         };
         SendText(_settings, Ipc.Status, JsonSerializer.Serialize(status, CozyJson.Default.EngineStatus), _hwnd);
     }
@@ -460,7 +527,7 @@ sealed unsafe class EngineApp : IDisposable
         if (_inMenu) return;
         _inMenu = true;
         SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
-        var result = _tray.ShowMenu(_config);
+        var result = _tray.ShowMenu(_config, _scene);
         KillTimer(_hwnd, 1);
         _inMenu = false;
         if (result == MenuResult.Changed) Changed();

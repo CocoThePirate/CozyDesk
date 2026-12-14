@@ -29,6 +29,8 @@ public partial class ControlWindow : Window
     bool _refreshing, _hotkeyOk = true, _naming;
     Button? _hotkeyButton;
     StackPanel _screenCard = null!;
+    Scene _shown = new();
+    bool _falling = true;
 
     public ControlWindow()
     {
@@ -91,7 +93,10 @@ public partial class ControlWindow : Window
     {
         _hotkeyOk = s.HotkeyOk;
         bool running = s.State == "Running";
-        StateText.Text = running ? $"{s.Particles:N0} particles drifting by" : s.State == "Off" ? $"Off. Press {s.Config.Hotkey} to switch on" : s.State;
+        bool changed = s.Scene.Weather != _shown.Weather || s.Falling != _falling;
+        (_shown, _falling) = (s.Scene, s.Falling);
+        if (changed && !_push.IsEnabled) Refresh();
+        StateText.Text = running && s.Local.Length > 0 ? s.Local : running ? $"{s.Particles:N0} particles drifting by" : s.State == "Off" ? $"Off. Press {s.Config.Hotkey} to switch on" : s.State;
         Dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "Good" : "Muted");
         Badge.Text = string.Create(CultureInfo.CurrentCulture, $"{s.Fps:0} FPS  ·  {s.RamMb:0} MB RAM  ·  {s.CpuPercent:0.0}% CPU");
         // Don't fight the user: their unsent or in-progress edits win.
@@ -143,11 +148,12 @@ public partial class ControlWindow : Window
                 Content = new StackPanel { Children = { icon, new TextBlock { Text = name, HorizontalAlignment = HorizontalAlignment.Center } } },
             };
             AutomationProperties.SetName(tile, name);
-            OnUserCheck(tile, _ => _config.Scene.Weather = weather);
-            _refresh.Add(() => tile.IsChecked = _config.Scene.Weather == weather);
+            OnUserCheck(tile, _ => { bool mirrored = _config.LocalWeather.Enabled; _config.LocalWeather.Enabled = false; _config.Scene.Weather = weather; if (mirrored) Refresh(); });
+            _refresh.Add(() => tile.IsChecked = Mirroring ? _falling && _shown.Weather == weather : _config.Scene.Weather == weather);
             WeatherTiles.Children.Add(tile);
         }
 
+        BuildLocalWeather(Card(LookPage));
         var particles = Card(LookPage);
         Slider(particles, "Density", 1, 100, 1, v => v < 12 ? "A few" : v > 88 ? "Blizzard" : $"{v:0}%", () => _config.Scene.Density, v => _config.Scene.Density = v);
         Slider(particles, "Opacity", 5, 100, 1, v => $"{v:0}%", () => _config.Scene.Opacity, v => _config.Scene.Opacity = v);
@@ -159,7 +165,9 @@ public partial class ControlWindow : Window
         Slider(motion, "Ramp-up time", 0, 20, 1, v => v == 0 ? "Instant" : $"{v:0} s", () => _config.Scene.RampSeconds, v => _config.Scene.RampSeconds = v);
         var touches = Card(LookPage);
         Toggle(touches, "Pile up on the taskbar", "Snow, petals and leaves settle there", () => _config.Scene.Accumulate, v => _config.Scene.Accumulate = v);
+        Toggle(touches, "Settle on windows too", "Low window tops, chat boxes and player bars. Finds them by looking at your windows; nothing is saved or sent", () => _config.SettleOnWindows, v => _config.SettleOnWindows = v);
         Toggle(touches, "Melt on its own", "Otherwise it stays until you clear it", () => _config.AutoMelt, v => _config.AutoMelt = v);
+        Toggle(touches, "Frosted corners", "Ice creeps in when snow reaches Blizzard", () => _config.FrostedCorners, v => _config.FrostedCorners = v);
         Toggle(touches, "Fairy lights", "Strung along the top of the screen", () => _config.Scene.FairyLights, v => _config.Scene.FairyLights = v);
 
         var pet = Card(ExtrasPage);
@@ -170,9 +178,9 @@ public partial class ControlWindow : Window
             var tile = new RadioButton
             {
                 Style = (Style)FindResource("Tile"), GroupName = "Companion",
-                Content = new StackPanel { Children = { Portrait(kind), new TextBlock { Text = kind.ToString(), HorizontalAlignment = HorizontalAlignment.Center } } },
+                Content = new StackPanel { Children = { Portrait(kind), new TextBlock { Text = NameOf(kind), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center } } },
             };
-            AutomationProperties.SetName(tile, kind.ToString());
+            AutomationProperties.SetName(tile, NameOf(kind));
             OnUserCheck(tile, _ => { _config.Companion.Kind = kind; _config.Companion.Visible = true; Refresh(); });
             _refresh.Add(() => tile.IsChecked = _config.Companion.Kind == kind);
             pets.Children.Add(tile);
@@ -268,6 +276,86 @@ public partial class ControlWindow : Window
             map.Children.Add(tile);
         }
         _screenCard.Children.Add(map);
+    }
+
+    bool Mirroring => _config.LocalWeather.Active;
+    Scene Showing => Mirroring ? _shown : _config.Scene;
+    static string NameOf(CompanionKind kind) => kind == CompanionKind.RedPanda ? "Red panda" : kind.ToString();
+
+    /// <summary>The place is typed by the user rather than detected, so nothing is looked up until they ask.</summary>
+    void BuildLocalWeather(StackPanel card)
+    {
+        var mirror = new ToggleButton { Style = (Style)FindResource("Switch") };
+        Row(card, "Match my local weather", "Rain when it rains, snow when it snows, fireflies on clear nights", mirror);
+        var details = new StackPanel();
+        card.Children.Add(details);
+
+        var box = new TextBox { MaxLength = 60, Padding = new(7, 4, 7, 4), BorderThickness = new(1), VerticalContentAlignment = VerticalAlignment.Center };
+        box.SetResourceReference(BackgroundProperty, "Raised");
+        box.SetResourceReference(ForegroundProperty, "Ink");
+        box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Ink");
+        box.SetResourceReference(BorderBrushProperty, "Track");
+        AutomationProperties.SetName(box, "Town or city");
+        var find = new Button { Style = (Style)FindResource("PillButton"), Content = "Find", Margin = new(8, 0, 0, 0) };
+        DockPanel.SetDock(find, Dock.Right);
+        var message = Note("");
+        var results = new StackPanel();
+        details.Children.Add(new DockPanel { Margin = new(0, 6, 0, 4), Children = { find, box } });
+        details.Children.Add(message);
+        details.Children.Add(results);
+        Toggle(details, "My own scene on dry days", "Otherwise nothing falls until the weather turns", () => _config.LocalWeather.OwnSceneWhenDry, v => _config.LocalWeather.OwnSceneWhenDry = v);
+
+        var credit = Note("");
+        var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Open-Meteo.com")) { NavigateUri = new("https://open-meteo.com/") };
+        link.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
+        link.RequestNavigate += (_, e) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+        credit.Inlines.Add("Weather data by ");
+        credit.Inlines.Add(link);
+        credit.Inlines.Add(". It is told your place, to the nearest kilometer.");
+        details.Children.Add(credit);
+
+        OnUserCheck(mirror, on =>
+        {
+            _config.LocalWeather.Enabled = on;
+            Refresh();
+            if (on && _config.LocalWeather.Place.Length == 0) box.Focus();
+        });
+        find.Click += async (_, _) => await Search();
+        box.KeyDown += async (_, e) => { if (e.Key == Key.Enter) await Search(); };
+        _refresh.Add(() =>
+        {
+            mirror.IsChecked = _config.LocalWeather.Enabled;
+            details.Visibility = _config.LocalWeather.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (results.Children.Count > 0) return;
+            if (!box.IsKeyboardFocused) box.Text = _config.LocalWeather.Place;
+            message.Text = _config.LocalWeather.Place.Length > 0 ? "Weather, density, fall speed and wind are set for you. Pick any weather above to take over." : "Type your town or city, then press Find";
+        });
+
+        async Task Search()
+        {
+            if (box.Text.Trim().Length < 2 || !find.IsEnabled) return;
+            results.Children.Clear();
+            message.Text = "Searching…";
+            find.IsEnabled = false;
+            var answer = await SkyWatch.Fetch(LocalWeather.SearchUrl(box.Text));
+            find.IsEnabled = true;
+            var places = answer is null ? [] : LocalWeather.ParsePlaces(answer);
+            message.Text = answer is null ? "Couldn't reach Open-Meteo. Check your connection and try again." : places.Count == 0 ? "No place by that name. Try a larger town nearby." : "Which one?";
+            foreach (var place in places)
+            {
+                var choice = new Button { Style = (Style)FindResource("PillButton"), Content = place.Name, Margin = new(0, 3, 0, 3), HorizontalAlignment = HorizontalAlignment.Left };
+                choice.Click += (_, _) =>
+                {
+                    var m = _config.LocalWeather;
+                    (m.Enabled, m.Place, m.Latitude, m.Longitude) = (true, place.Name, place.Latitude, place.Longitude);
+                    results.Children.Clear();
+                    box.Text = place.Name;
+                    Refresh();
+                    Edited();
+                };
+                results.Children.Add(choice);
+            }
+        }
     }
 
     StackPanel Card(Panel page)
@@ -385,7 +473,7 @@ public partial class ControlWindow : Window
         foreach (var preset in Preset.BuiltIn.Concat(_config.CustomPresets))
         {
             var chip = new ToggleButton { Style = (Style)FindResource("Chip"), Content = preset.Name, Tag = preset };
-            OnUserCheck(chip, _ => { _config.Scene = preset.Scene with { }; _config.Enabled = true; Refresh(); });
+            OnUserCheck(chip, _ => { _config.Scene = preset.Scene with { }; _config.LocalWeather.Enabled = false; _config.Enabled = true; Refresh(); });
             if (_config.CustomPresets.Contains(preset))
             {
                 var delete = new MenuItem { Header = "Delete preset" };
@@ -403,7 +491,7 @@ public partial class ControlWindow : Window
         bool nested = _refreshing;
         _refreshing = true;
         foreach (var child in Presets.Children)
-            if (child is ToggleButton { Tag: Preset p } chip) chip.IsChecked = p.Scene == _config.Scene;
+            if (child is ToggleButton { Tag: Preset p } chip) chip.IsChecked = !Mirroring && p.Scene == _config.Scene;
         _refreshing = nested;
     }
 
@@ -485,8 +573,8 @@ public partial class ControlWindow : Window
 
     void UpdateSweepButton()
     {
-        SweepButton.Visibility = _config.Enabled && _config.Scene.CanSweep ? Visibility.Visible : Visibility.Collapsed;
-        SweepButton.Content = TrayIcon.SweepLabel(_config.Scene.Weather);
+        SweepButton.Visibility = _config.Enabled && Showing.CanSweep ? Visibility.Visible : Visibility.Collapsed;
+        SweepButton.Content = TrayIcon.SweepLabel(Showing.Weather);
     }
 
     void OnSweep(object sender, RoutedEventArgs e)

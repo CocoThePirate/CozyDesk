@@ -16,17 +16,26 @@ Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/la
 
 ![A tractor plowing snow past a large cat, and a man raking leaves past a fox](docs/sweep.png)
 
+![Snow resting on a chat box and on top of a window, above a sleeping red panda](docs/windows.png)
+
+![Ice crystals in the top corners of the screen](docs/frost.png)
+
 - **Five kinds of weather**: snow, sakura petals, maple and oak leaves, rain with splash ripples, and fireflies. All of the art is drawn in code and stays crisp at any DPI.
 - **Never in the way**: the overlay is click-through and stays out of Alt+Tab and the taskbar.
 - **Things settle**: snow, petals and leaves pile up along the top of the taskbar until you clear them, or melt on their own if you prefer.
+- **Settles on your windows too** (optional): on low window tops, the message box in a chat app, or the player bar in a music app. Move the window and the snow tumbles off.
+- **Matches the weather outside** (optional): rain when it rains, snow when it snows, fireflies on clear nights. Type your town once; there is no account or key.
+- **Frosted corners**: ice creeps into the top corners of the screen during a blizzard, and thaws afterwards.
 - **Cleanup crew**: press **Clear snow** and a cat drives a tractor across the screen. In autumn and spring, someone comes by with a rake.
 - **Fairy lights** along the top of the screen.
-- **Desk companion**: a cat, a fox or a steaming mug. The cat bats at snowflakes and curls up in the rain. Drag it along the taskbar, click to pet it, right-click to hide it. Make it up to four times bigger and it is redrawn with more pixels.
+- **Desk companion**: a cat, a fox, a steaming mug, a red panda or an owl. The cat bats at snowflakes and curls up in the rain, the red panda sleeps through everything, and the owl wakes up at night. Drag it along the taskbar, click to pet it, right-click to hide it. Make it up to four times bigger and it is redrawn with more pixels.
 - **Ambient sound**: rain, fireplace and wind, synthesized live. There are no audio files.
 - **Live controls**: density, opacity, size, fall speed, wind, gustiness and ramp-up time.
 - **Presets**: six built in, plus your own.
 - **Your choice of screen**: pick any monitor for the weather and companion, or show weather on all of them.
 - **Steps aside by itself** for fullscreen apps, battery saver, low battery, a locked PC or a display that is off.
+
+![A sleeping red panda, a sleeping owl and the same owl awake at night](docs/companions.png)
 
 | Warm Espresso | Frosted Morning |
 | --- | --- |
@@ -59,6 +68,8 @@ Prefer not to install? Use one of these instead:
 | Toggle everything | `Ctrl+Alt+C`, or left-click the tray icon |
 | Presets, sound, companion, quit | Right-click the tray icon |
 | Clear snow, leaves or petals | Button at the top of the control window, or right-click the tray icon |
+| Match the local weather | Control window → Look → Match my local weather |
+| Let snow settle on windows | Control window → Look → Settle on windows too |
 | Choose the monitor | Control window → System → Screen |
 | Change the shortcut | Control window → System → Toggle shortcut |
 | Delete a saved preset | Right-click it |
@@ -83,6 +94,8 @@ Measured with `tools/benchmark.ps1` on a Ryzen laptop (Radeon 780M, 2880×1800 a
 
 No garbage collections happened during any run. RAM is the private working set, the figure Task Manager shows, and the installed and portable versions, which carry their own runtime, add about 3 MB. The control window is a separate process that uses roughly 75 MB while open and nothing once closed. CPU figures vary by a point or two between runs.
 
+The optional features cost a little more. A full blizzard that also settles on windows and frosts the corners measured 39 MB and 4.3% of one core, and does allocate a little memory. On a dry day with local weather on and nothing to draw, CozyDesk stops animating and drops to about 0.1% of one core.
+
 **What those numbers leave out.** While anything on screen moves, Windows itself has to keep recompositing the desktop, and that work is charged to the Desktop Window Manager rather than to CozyDesk. No overlay app can avoid it. In the runs above the compositor's GPU use rose from about 4% to somewhere between 8% and 20%. If you are stretching a battery, use Cozy Eco or let the battery rules pause it: when paused the overlay is hidden, so that cost disappears too.
 
 ## How it works
@@ -96,7 +109,12 @@ CozyDesk.exe --settings   control window (WPF), a separate process
 - **One loop**: a single thread sleeps on a high-resolution timer until the next deadline. Particles live in a fixed pool that is never reallocated.
 - **Two GPUs**: on hybrid laptops it renders on the integrated GPU, so the discrete one is not woken up.
 - **Pausing**: fullscreen detection works per monitor, so a film on one screen does not stop the snow on the other. If the monitor you chose is unplugged, the Windows main display is used until it returns. After 15 seconds with nothing showing, all GPU memory is released.
+- **Finding things to settle on**: Windows says where windows are, but not where the bars inside them are, because apps draw those themselves. With the option on, CozyDesk takes a picture of one window at a time (every 5 seconds for the one you are using, every 15 for others), looks for a wide bar near its bottom edge, and discards the picture straight away. It only counts if it is in the same place twice, so scrolling text is ignored. Windows that block screen capture are left alone, and only the lower part of the screen is used.
 - **Why not a web view?** A transparent browser surface the size of the screen costs several processes and far more memory than the rest of the app put together.
+
+### Privacy
+
+CozyDesk goes online only for **Match my local weather**, which is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory.
 
 Settings are saved to `%APPDATA%\CozyDesk\config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else; copies with different homes can run side by side.
 
@@ -121,4 +139,4 @@ dotnet run --project src/CozyDesk          # run it
 
 ## License
 
-[MIT](LICENSE). Uses [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) (MIT) for the DirectX bindings.
+[MIT](LICENSE). Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)); its free service is for non-commercial use. Uses [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) (MIT) for the DirectX bindings.

@@ -33,6 +33,21 @@ public sealed class CompanionArtTests
     }
 
     [Fact]
+    public void Owl_wakes_at_night_and_the_red_panda_sleeps_on()
+    {
+        foreach (var (kind, changes) in new[] { (CompanionKind.Owl, true), (CompanionKind.RedPanda, false), (CompanionKind.Cat, false) })
+        {
+            uint[] day = new uint[40 * 44], night = new uint[40 * 44];
+            CompanionArt.Compose(day, kind, Weather.Snow, 5, -1000);
+            CompanionArt.Compose(night, kind, Weather.Snow, 5, -1000, true);
+            Assert.Equal(changes, !day.AsSpan().SequenceEqual(night));
+            DetailedArt.Compose(day, 40, 44, kind, Weather.Snow, 5, -1000);
+            DetailedArt.Compose(night, 40, 44, kind, Weather.Snow, 5, -1000, true);
+            Assert.Equal(changes, !day.AsSpan().SequenceEqual(night));
+        }
+    }
+
+    [Fact]
     public void Petting_shows_a_heart_for_a_moment()
     {
         Assert.NotEqual(Frame(CompanionKind.Fox, Weather.Snow, 100), Frame(CompanionKind.Fox, Weather.Snow, 100, 98));

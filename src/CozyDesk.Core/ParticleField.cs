@@ -14,6 +14,8 @@ public struct Particle
     public byte Tint;
     public Motion Motion;
     public bool Dying;
+    /// <summary>Lying on a window or bar rather than the taskbar.</summary>
+    public bool OnLedge;
 }
 
 /// <summary>
@@ -28,12 +30,19 @@ public sealed class ParticleField
     public const int MaxSplashes = 160;
     public const int MaxFalling = Capacity - MaxSettled - MaxSplashes;
     public const float PileColumnWidth = 2f;
+    public const int MaxLedges = 8;
     const float LitterBucket = 14f;
+    const float FrostSeconds = 50, ThawSeconds = 12;
     const float FadeIn = 1.2f, FadeOut = 0.8f, MaxStep = 0.1f;
 
     readonly Particle[] _pool = new Particle[Capacity];
     float[] _pile = [], _pileScratch = [];
     int[] _litter = [];
+    // Snow on ledges: one full row of columns per ledge, so a ledge can change length without moving its snow.
+    readonly Ledge[] _ledges = new Ledge[MaxLedges], _oldLedges = new Ledge[MaxLedges];
+    readonly int[] _ledgeLitter = new int[MaxLedges];
+    float[] _ledgePile = [], _oldLedgePile = [];
+    int _ledgeCount, _columns;
     uint _rng;
     float _time, _spawnDebt;
     int _falling, _settled, _splashes;
@@ -57,6 +66,20 @@ public sealed class ParticleField
     public float Ground { get; private set; }
     public float Scale { get; private set; } = 1;
     public float MaxPile => 34 * Scale;
+    /// <summary>Shallower than on the taskbar, so it never hides much of the app it lies on.</summary>
+    public float MaxLedgePile => 12 * Scale;
+
+    public ReadOnlySpan<Ledge> Ledges => _ledges.AsSpan(0, _ledgeCount);
+    /// <summary>Snow depth on one ledge, indexed by the same columns as <see cref="Pile"/>.</summary>
+    public ReadOnlySpan<float> LedgePile(int ledge) => _ledgePile.AsSpan(ledge * _columns, _columns);
+    public bool HasLedgeSnow { get; private set; }
+
+    /// <summary>Whether a blizzard frosts the screen corners.</summary>
+    public bool FrostAllowed { get; set; }
+    /// <summary>How far the ice has crept in, 0 to 1.</summary>
+    public float Frost { get; private set; }
+    /// <summary>Nothing is on screen, so there is nothing to animate.</summary>
+    public bool IsEmpty => Count == 0 && !HasPile && !HasLedgeSnow && Frost <= 0 && !Sweeping;
 
     /// <summary>True while the tractor or the raker is crossing the screen.</summary>
     public bool Sweeping { get; private set; }
@@ -76,6 +99,10 @@ public sealed class ParticleField
         Scale = Math.Max(0.5f, scale);
         if (!resized) return;
         int columns = (int)MathF.Ceiling(Width / PileColumnWidth) + 1;
+        _columns = columns;
+        _ledgeCount = 0;
+        _ledgePile = new float[columns * MaxLedges];
+        _oldLedgePile = new float[columns * MaxLedges];
         _pile = new float[columns];
         _pileScratch = new float[columns];
         _litter = new int[(int)(Width / (LitterBucket * Scale)) + 2];
@@ -87,7 +114,9 @@ public sealed class ParticleField
         Count = _falling = _settled = _splashes = 0;
         _spawnDebt = 0;
         Array.Clear(_pile);
-        HasPile = false;
+        Array.Clear(_ledgePile);
+        HasPile = HasLedgeSnow = false;
+        Frost = 0;
         Sweeping = false;
     }
 
@@ -109,6 +138,65 @@ public sealed class ParticleField
         Sweeping = true;
         SweepX = 0;
         _carried = _sweepTime = _puffDebt = 0;
+    }
+
+    /// <summary>
+    /// Replaces the ledges. Snow on a ledge that is still there stays; where one has moved or gone, it tumbles off.
+    /// </summary>
+    public void SetLedges(ReadOnlySpan<Ledge> ledges)
+    {
+        if (_columns == 0) return;
+        ledges = ledges[..Math.Min(ledges.Length, MaxLedges)];
+        if (ledges.SequenceEqual(Ledges)) return;
+
+        int oldCount = _ledgeCount;
+        Array.Copy(_ledges, _oldLedges, oldCount);
+        (_ledgePile, _oldLedgePile) = (_oldLedgePile, _ledgePile);
+        Array.Clear(_ledgePile);
+        ledges.CopyTo(_ledges);
+        _ledgeCount = ledges.Length;
+
+        for (int n = 0; n < _ledgeCount; n++)
+            for (int o = 0; o < oldCount; o++)
+            {
+                if (_oldLedges[o].Owner != _ledges[n].Owner || Math.Abs(_oldLedges[o].Y - _ledges[n].Y) > 3) continue;
+                int from = Column(Math.Max(_ledges[n].Left, _oldLedges[o].Left)), to = Column(Math.Min(_ledges[n].Right, _oldLedges[o].Right));
+                for (int c = from; c <= to; c++)
+                    (_ledgePile[n * _columns + c], _oldLedgePile[o * _columns + c]) = (_oldLedgePile[o * _columns + c], 0);
+            }
+        for (int o = 0; o < oldCount; o++) Shed(_oldLedgePile, o, _oldLedges[o].Y, Column(_oldLedges[o].Left), Column(_oldLedges[o].Right));
+    }
+
+    /// <summary>Empties part of a ledge, turning its snow into tumbling clumps.</summary>
+    void Shed(float[] piles, int ledge, float y, int from, int to)
+    {
+        int every = Math.Max(1, (int)(9 * Scale / PileColumnWidth));
+        for (int c = from; c <= to; c++)
+        {
+            ref float depth = ref piles[ledge * _columns + c];
+            if (c % every == 0 && depth > Scale && _splashes < MaxSplashes && Count < Capacity)
+                AddClump(c * PileColumnWidth, y - depth * Next(), Range(-18, 18), Range(-30, 20), Math.Min(9, 3 + depth / Scale * 0.6f) * Scale);
+            depth = 0;
+        }
+    }
+
+    /// <summary>The ledge this point is lying on, or -1.</summary>
+    int LedgeUnder(float x, float y)
+    {
+        for (int i = 0; i < _ledgeCount; i++)
+            if (x >= _ledges[i].Left && x <= _ledges[i].Right && Math.Abs(y - _ledges[i].Y) < 16 * Scale) return i;
+        return -1;
+    }
+
+    /// <summary>The first ledge something falling from y0 to y1 would hit, or -1.</summary>
+    int LedgeHit(float x, float y0, float y1)
+    {
+        for (int i = 0; i < _ledgeCount; i++)
+        {
+            ref var l = ref _ledges[i];
+            if (x >= l.Left && x <= l.Right && y0 <= l.Y && y1 >= l.Y - _ledgePile[i * _columns + Column(x)]) return i;
+        }
+        return -1;
     }
 
     /// <param name="autoMelt">False leaves piles in place until <see cref="StartSweep"/>.</param>
@@ -135,11 +223,24 @@ public sealed class ParticleField
         // Fewer wanted than alive: fade the surplus out rather than popping it.
         int active = 0;
         Array.Clear(_litter);
+        Array.Clear(_ledgeLitter);
         for (int i = 0; i < Count; i++)
         {
             ref var p = ref _pool[i];
             if (p.Dying) continue;
-            if (p.Motion == Motion.Settled) _litter[Bucket(p.X)]++;
+            if (p.Motion == Motion.Settled)
+            {
+                if (!p.OnLedge) _litter[Bucket(p.X)]++;
+                else if (LedgeUnder(p.X, p.Y) is >= 0 and var ledge) _ledgeLitter[ledge]++;
+                else
+                {
+                    // Whatever it was lying on has moved away: carry on falling.
+                    p.Motion = Motion.Falling;
+                    p.OnLedge = false;
+                    _settled--;
+                    _falling++;
+                }
+            }
             if (p.Motion != Motion.Falling) continue;
             if (active < target) active++;
             else p.Dying = true;
@@ -160,6 +261,9 @@ public sealed class ParticleField
             else RemoveAt(i);
         }
         UpdatePile(dt, scene);
+        UpdateLedges(dt, scene);
+        bool freezing = FrostAllowed && scene.IsBlizzard && intensity > 0.5f;
+        Frost = Math.Clamp(Frost + dt / (freezing ? FrostSeconds : -ThawSeconds), 0, 1);
     }
 
     /// <summary>Advances one particle. Returns false when it should be removed.</summary>
@@ -180,7 +284,7 @@ public sealed class ParticleField
                 return p.Age < p.Life;
             case Motion.Settled:
                 if ((_autoMelt && p.Age > p.Life) || !scene.Accumulate) p.Dying = true;
-                else if (Sweeping && p.X <= SweepX) Gather(ref p);
+                else if (Sweeping && p.X <= SweepX) { if (p.OnLedge) p.Dying = true; else Gather(ref p); }
                 return true;
             case Motion.Puff:
                 p.VY += 520 * Scale * dt;
@@ -217,12 +321,19 @@ public sealed class ParticleField
         bool rain = p.Sprite == Sprite.Rain, snow = p.Sprite <= Sprite.SnowStar;
         float sway = rain ? 0 : MathF.Sin(p.Phase) * p.Drift;
         float vx = WindSpeed * (0.45f + 0.55f * p.Depth) * (rain ? 6 : 1) + sway;
+        float before = p.Y;
         p.X += vx * dt;
         p.Y += p.VY * speed * dt;
         p.Rotation = rain ? MathF.Atan2(-vx, p.VY * speed) : p.Rotation + p.Spin * dt;
         WrapX(ref p);
 
         bool lands = rain || scene.Accumulate;
+        // Only the nearer ones land on windows; the rest pass in front, or there would be a bare patch underneath.
+        if (_ledgeCount > 0 && lands && !p.Dying && p.Depth > 0.5f && LedgeHit(p.X, before, p.Y) is >= 0 and var hit && LandOnLedge(p, hit, sizeScale))
+        {
+            Recycle(ref p, sizeScale);
+            return true;
+        }
         float surface = !lands ? Height + p.Size
             : snow ? Ground - _pile[Column(p.X)]
             : rain ? Ground
@@ -230,18 +341,41 @@ public sealed class ParticleField
         if (p.Y < surface) return true;
         if (p.Dying) return false;
 
-        if (rain) { if (p.X >= 0 && p.X <= Width && _splashes < MaxSplashes && Count < Capacity) AddSplash(p.X, p.Depth, sizeScale); }
+        if (rain) { if (p.X >= 0 && p.X <= Width && _splashes < MaxSplashes && Count < Capacity) AddSplash(p.X, Ground, p.Depth, sizeScale); }
         else if (lands && snow) Deposit(p.X, p.Size);
         else if (lands && Count < Capacity)
         {
             if (_settled >= MaxSettled) RetireOldest();
-            else Settle(p, surface);
+            else Settle(p, surface, false);
         }
 
-        // Recycle the same slot at the top, keeping the population steady.
+        Recycle(ref p, sizeScale);
+        return true;
+    }
+
+    /// <summary>Reuses the slot for a new particle at the top, keeping the population steady.</summary>
+    void Recycle(ref Particle p, float sizeScale)
+    {
         Init(ref p, sizeScale);
         p.Y = -p.Size - Next() * Height * 0.08f;
         p.Alpha = 1;
+    }
+
+    bool LandOnLedge(in Particle p, int ledge, float sizeScale)
+    {
+        float y = _ledges[ledge].Y;
+        if (p.Sprite == Sprite.Rain)
+        {
+            if (_splashes >= MaxSplashes || Count >= Capacity) return false;
+            AddSplash(p.X, y, p.Depth, sizeScale);
+        }
+        else if (p.Sprite <= Sprite.SnowStar) DepositOnLedge(ledge, p.X, p.Size);
+        else
+        {
+            if (_settled >= MaxSettled || Count >= Capacity || _ledgeLitter[ledge] > (_ledges[ledge].Right - _ledges[ledge].Left) / (16 * Scale)) return false;
+            _ledgeLitter[ledge]++;
+            Settle(p, y - p.Size * 0.18f, true);
+        }
         return true;
     }
 
@@ -312,13 +446,13 @@ public sealed class ParticleField
         }
     }
 
-    void AddSplash(float x, float depth, float sizeScale)
+    void AddSplash(float x, float y, float depth, float sizeScale)
     {
         ref var s = ref _pool[Count++];
         _splashes++;
         s = default;
         s.X = x;
-        s.Y = Ground;
+        s.Y = y;
         s.Depth = depth;
         s.Alpha = 1;
         s.Size = Range(9, 17) * sizeScale;
@@ -327,13 +461,14 @@ public sealed class ParticleField
         s.Motion = Motion.Splash;
     }
 
-    void Settle(Particle source, float y)
+    void Settle(Particle source, float y, bool onLedge)
     {
         ref var s = ref _pool[Count++];
         _settled++;
         s = source;
         s.Y = y - Next() * 5 * Scale;
         s.Motion = Motion.Settled;
+        s.OnLedge = onLedge;
         s.Age = 0;
         s.Life = Range(18, 50);
         s.Alpha = 1;
@@ -387,22 +522,31 @@ public sealed class ParticleField
                     if (_splashes < MaxSplashes && Count < Capacity) AddPuff(sizeScale);
             }
         }
+        for (int l = 0; l < _ledgeCount; l++)
+            if (SweepX >= _ledges[l].Left && before <= _ledges[l].Right)
+                Shed(_ledgePile, l, _ledges[l].Y, Column(_ledges[l].Left), Column(Math.Min(SweepX, _ledges[l].Right)));
         // Finished once the machine itself has left the screen, taking its heap along.
         if (SweepX > Width + (SweeperArt.Blade + 4) * SweeperArt.PixelSize * Scale) Sweeping = false;
     }
 
     void AddPuff(float sizeScale)
     {
+        float x = SweepX + Range(-4, 14) * Scale, y = Ground - Range(6, 22) * Scale;
+        AddClump(x, y, Range(40, 190), -Range(70, 210), Range(4, 9) * sizeScale);
+    }
+
+    void AddClump(float x, float y, float vx, float vy, float size)
+    {
         ref var s = ref _pool[Count++];
         _splashes++;
         s = default;
-        s.X = SweepX + Range(-4, 14) * Scale;
-        s.Y = Ground - Range(6, 22) * Scale;
-        s.Drift = Range(40, 190) * Scale;
-        s.VY = -Range(70, 210) * Scale;
+        s.X = x;
+        s.Y = y;
+        s.Drift = vx * Scale;
+        s.VY = vy * Scale;
         s.Depth = 1;
         s.Alpha = 1;
-        s.Size = Range(4, 9) * sizeScale;
+        s.Size = size;
         s.Life = Range(0.5f, 0.9f);
         s.Sprite = Sprite.SnowSoft;
         s.Motion = Motion.Puff;
@@ -431,6 +575,49 @@ public sealed class ParticleField
             _pile[i] = Math.Min(MaxPile, _pile[i] + size * 0.16f * (1 - d * d) * room);
         }
         HasPile = true;
+    }
+
+    void DepositOnLedge(int ledge, float x, float size)
+    {
+        int c = Column(x), r = Math.Max(2, (int)(size * 0.9f / PileColumnWidth)), row = ledge * _columns;
+        for (int i = Math.Max(0, c - r); i <= Math.Min(_columns - 1, c + r); i++)
+        {
+            float limit = LedgeLimit(ledge, i), d = (i - c) / (float)r;
+            if (limit <= 0) continue;
+            ref float depth = ref _ledgePile[row + i];
+            depth = Math.Min(limit, depth + size * 0.16f * (1 - d * d) * Math.Max(0, 1 - depth / limit));
+        }
+        HasLedgeSnow = true;
+    }
+
+    /// <summary>Rounded off towards both ends, as snow on a wall is.</summary>
+    float LedgeLimit(int ledge, int column)
+    {
+        float x = column * PileColumnWidth, end = Math.Min(x - _ledges[ledge].Left, _ledges[ledge].Right - x) / (18 * Scale);
+        if (end <= 0) return 0;
+        return MaxLedgePile * MathF.Sqrt(Math.Min(1, end)) * (0.72f + 0.2f * MathF.Sin(x / Scale * 0.027f + ledge) + 0.08f * MathF.Sin(x / Scale * 0.091f));
+    }
+
+    void UpdateLedges(float dt, Scene scene)
+    {
+        if (!HasLedgeSnow) return;
+        bool growing = _weather == Weather.Snow && scene.Accumulate;
+        float constant = (growing ? (_autoMelt ? 0.05f : 0) : 1.5f) * Scale * dt, share = (growing ? (_autoMelt ? 0.012f : 0) : 0.35f) * dt;
+        float mix = Math.Min(0.25f, 1.2f * dt), deepest = 0;
+        for (int l = 0; l < _ledgeCount; l++)
+        {
+            int row = l * _columns, first = Column(_ledges[l].Left), last = Column(_ledges[l].Right);
+            float previous = 0;
+            for (int i = first; i <= last; i++)
+            {
+                float h = _ledgePile[row + i], next = i < last ? _ledgePile[row + i + 1] : 0, around = (previous + next) * 0.5f;
+                previous = h;
+                h += (around - h) * mix;
+                _ledgePile[row + i] = h = Math.Clamp(h - constant - h * share, 0, LedgeLimit(l, i));
+                deepest = Math.Max(deepest, h);
+            }
+        }
+        HasLedgeSnow = deepest > 0.01f;
     }
 
     /// <summary>Gently rolling ceiling, so even a blizzard leaves drifts rather than a flat slab.</summary>

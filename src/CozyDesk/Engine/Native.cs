@@ -122,6 +122,13 @@ static unsafe partial class Native
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool UpdateLayeredWindow(nint h, nint dst, POINT* pos, SIZE* size, nint src, POINT* srcPos, uint key, BLENDFUNCTION* blend, uint flags);
 
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool EnumWindows(delegate* unmanaged<nint, nint, int> proc, nint data);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsIconic(nint h);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsHungAppWindow(nint h);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetWindowDisplayAffinity(nint h, uint* affinity);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool PrintWindow(nint h, nint dc, uint flags);
+    [LibraryImport("dwmapi")] public static partial int DwmGetWindowAttribute(nint h, int attribute, int* value, int size);
+
     [LibraryImport("shell32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool Shell_NotifyIconW(uint msg, NOTIFYICONDATA* data);
     [LibraryImport("shcore")] public static partial int GetDpiForMonitor(nint m, int type, uint* x, uint* y);
     [LibraryImport("wtsapi32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool WTSRegisterSessionNotification(nint h, uint flags);

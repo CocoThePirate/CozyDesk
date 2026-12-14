@@ -16,8 +16,13 @@ public static class DetailedArt
     static readonly Tones China = new(0xFFC2AE98, 0xFFE4D5BF, 0xFFF6ECDB, 0xFFFFFDF6);
     static readonly Tones Coffee = new(0xFF4A2A1E, 0xFF6B3F2A, 0xFF845236, 0xFF9C6745);
 
+    static readonly Tones Rust = new(0xFF8A3620, 0xFFB44F2B, 0xFFCF6A3C, 0xFFE38A57);
+    static readonly Tones Honey = new(0xFFB97A45, 0xFFDB9C60, 0xFFECB57C, 0xFFF7CE9E);
+    static readonly Tones Feather = new(0xFF5E4030, 0xFF80593F, 0xFF9C7152, 0xFFB98D6B);
+    static readonly Tones Wing = new(0xFF45302A, 0xFF614334, 0xFF795640, 0xFF926C52);
+
     /// <param name="time">Animation clock in <see cref="CompanionArt.TicksPerSecond"/> units; may be fractional.</param>
-    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt)
+    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false)
     {
         Span<byte> parts = stackalloc byte[width * height];
         parts.Clear();
@@ -44,6 +49,12 @@ public static class DetailedArt
             case CompanionKind.Fox:
                 bool awake = !rain && (petted || (playful && time % 80 < 18));
                 Fox(p, breath, time, awake, blink);
+                break;
+            case CompanionKind.RedPanda:
+                RedPanda(p, breath, time, petted);
+                break;
+            case CompanionKind.Owl:
+                Owl(p, breath, time, night || petted, petted, blink);
                 break;
             default:
                 Mug(p, time, blink || petted, weather is Weather.Rain or Weather.Snow);
@@ -160,6 +171,81 @@ public static class DetailedArt
         p.SeparateParts();
         p.Outline(Ink);
         if (!awake) Snore(p, 8, time);
+    }
+
+    static void RedPanda(PixelPainter p, float breath, float time, bool awake)
+    {
+        const byte body = 1, tail = 2, paw = 3, ear = 4, head = 5;
+        float b = breath * 0.24f, up = awake ? -1 : 0;
+        p.Ellipse(body, Rust, 11.6f, 16.9f - b / 2, 7.2f, 4.5f + b / 2);
+
+        // A thick ringed tail wrapped round the front, like a scarf.
+        p.Curve(tail, Rust, 17.2f, 15.2f, 20.6f, 21.6f, 8.4f, 19.9f, 1.75f, 1.6f);
+        for (int i = 0; i < 4; i++) p.Curve(0, Honey, 9.6f + i * 2.5f, 17.6f, 9.1f + i * 2.5f, 19.8f, 9.6f + i * 2.5f, 22, 0.55f, 0.55f, tail);
+        p.Ellipse(paw, Brown, 8.2f, 20.9f, 1.9f, 0.9f);
+
+        for (int s = -1; s <= 1; s += 2)
+        {
+            p.Ellipse(ear, Cream, 5.2f + s * 3.7f, 14.1f + up, 1.75f, 1.7f, s * 0.4f);
+            p.Ellipse(0, Brown, 5.2f + s * 3.6f, 14.4f + up, 0.95f, 0.95f, 0, ear);
+        }
+        p.Ellipse(head, Rust, 5.2f, 17.3f + up, 4.6f, 3.6f);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            p.Ellipse(0, Cream, 5.2f + s * 2.2f, 15.6f + up, 1.05f, 0.62f, s * 0.35f, head); // brows
+            p.Ellipse(0, Cream, 5.2f + s * 3.5f, 18.4f + up, 1.35f, 1.5f, 0, head);
+            p.Curve(0, new Tones(0xFF8A3620, 0xFF8A3620, 0xFF9C4226, 0xFF9C4226), 5.2f + s * 2, 17.8f + up, 5.2f + s * 2.4f, 19.4f + up, 5.2f + s * 2.6f, 21 + up, 0.5f, 0.65f, head); // tear marks
+        }
+        p.Ellipse(0, Cream, 5.2f, 19.4f + up, 1.75f, 1.35f, 0, head);
+        Eyes(p, head, 5.2f, 17.1f + up, 2, 0.75f, 0xFF7A4A30, !awake);
+        p.Ellipse(0, Ink, 5.2f, 18.7f + up, 0.68f, 0.48f, 0, head);
+        p.Ellipse(0, 0xFF8D7B80, 5, 18.5f + up, 0.2f, 0.15f, 0, head);
+        p.Curve(0, Ink, 4.4f, 19.8f + up, 5.2f, 20.4f + up, 6, 19.8f + up, 0.09f, 0.09f, head);
+        p.SeparateParts();
+        p.Outline(Ink);
+        if (!awake) Snore(p, 9, time);
+    }
+
+    static void Owl(PixelPainter p, float breath, float time, bool awake, bool excited, bool blink)
+    {
+        const byte feet = 1, body = 2, wing = 3, tuft = 4, head = 5;
+        const float cx = 9;
+        float b = breath * 0.14f, sink = awake ? 0 : 0.7f, y = sink - b;
+        // Awake it looks about: ahead, then left, then right.
+        float look = awake && !excited ? (time % 48) switch { < 24 => 0, < 34 => -1, < 38 => 0, _ => 1 } : 0;
+        float flap = excited || (awake && time % 90 > 78) ? 0.5f + 0.5f * MathF.Sin(time * 2.4f) : 0;
+
+        for (int s = -1; s <= 1; s += 2)
+            for (int i = -1; i <= 1; i++) p.Ellipse(feet, new Tones(0xFFC07A28, 0xFFE0962F, 0xFFF0AD49, 0xFFFFC873), cx + s * 2.1f + i * 0.75f, 21, 0.5f, 0.75f);
+        p.Ellipse(body, Feather, cx, 15.6f + y * 0.5f, 5.3f, 5.5f);
+        p.Ellipse(0, Cream, cx, 16.8f + y * 0.5f, 3.8f, 4.5f, 0, body);
+        for (int row = 0; row < 4; row++)
+            for (int i = 0; i < 3 + row % 2; i++)
+            {
+                float x = cx + (i - (2 + row % 2) / 2f) * 1.9f, top = 14.6f + row * 1.4f + y * 0.5f;
+                p.Curve(0, 0xFFB08A6A, x - 0.5f, top, x, top + 0.75f, x + 0.5f, top, 0.16f, 0.16f, body);
+            }
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float out1 = flap * 3.6f, lift = flap * 4.5f;
+            p.Curve(wing, Wing, cx + s * 4.5f, 12.6f + y, cx + s * (6.6f + out1), 14.8f + y - lift * 0.5f, cx + s * (4.7f + out1 * 1.1f), 19 + y - lift, 1.35f, 0.6f);
+            p.Curve(0, Feather, cx + s * 4.9f, 13.4f + y, cx + s * (6.1f + out1), 15.2f + y - lift * 0.5f, cx + s * (5 + out1), 17.4f + y - lift, 0.22f, 0.15f, wing);
+        }
+
+        float hx = cx + look * 0.6f;
+        p.Triangle(tuft, Wing, hx - 5, 9.6f + y, hx - 4.9f, 5.2f + y, hx - 1.8f, 7.6f + y);
+        p.Triangle(tuft, Wing, hx + 1.8f, 7.6f + y, hx + 4.9f, 5.2f + y, hx + 5, 9.6f + y);
+        p.Ellipse(head, Feather, hx, 10.3f + y, 5.2f, 3.9f);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            p.Ellipse(0, Cream, hx + look * 0.5f + s * 2.15f, 10.5f + y, 2.2f, 2.35f, 0, head);
+            p.Line(0, Wing, hx + look * 0.5f + s * 0.5f, 8.7f + y, hx + look * 0.5f + s * 3.4f, 7.5f + y, 0.4f, head);
+        }
+        Eyes(p, head, hx + look * 0.7f, 10.5f + y, 2.05f, 1.2f, 0xFFF7C948, !awake || blink);
+        p.Triangle(0, new Tones(0xFFC07A28, 0xFFE0962F, 0xFFFFC25E, 0xFFFFC25E), hx + look * 0.8f - 0.7f, 11.2f + y, hx + look * 0.8f + 0.7f, 11.2f + y, hx + look * 0.8f, 12.9f + y, head);
+        p.SeparateParts();
+        p.Outline(Ink);
+        if (!awake) Snore(p, 14.6f, time);
     }
 
     static void Mug(PixelPainter p, float time, bool eyesShut, bool cold)

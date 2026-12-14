@@ -77,7 +77,7 @@ sealed unsafe class TrayIcon : IDisposable
         weather switch { Weather.Snow => "Clear snow", Weather.Sakura => "Rake petals", _ => "Rake leaves" };
 
     /// <summary>Shows the menu at the cursor and applies the choice to <paramref name="config"/>.</summary>
-    public MenuResult ShowMenu(CozyConfig config)
+    public MenuResult ShowMenu(CozyConfig config, Scene shown)
     {
         nint menu = CreatePopupMenu(), presets = CreatePopupMenu();
         var all = Preset.BuiltIn.Concat(config.CustomPresets).ToList();
@@ -85,7 +85,7 @@ sealed unsafe class TrayIcon : IDisposable
             AppendMenuW(presets, all[i].Scene == config.Scene ? 8u : 0, IdPreset + i, all[i].Name.Replace("&", "&&"));
         AppendMenuW(menu, config.Enabled ? 8u : 0, IdToggle, "Cozy weather\t" + config.Hotkey);
         AppendMenuW(menu, 0x10 /* MF_POPUP */, presets, "Presets");
-        if (config.Enabled && config.Scene.CanSweep) AppendMenuW(menu, 0, IdSweep, SweepLabel(config.Scene.Weather));
+        if (config.Enabled && shown.CanSweep) AppendMenuW(menu, 0, IdSweep, SweepLabel(shown.Weather));
         AppendMenuW(menu, 0x800, 0, null);
         AppendMenuW(menu, config.Companion.Visible ? 8u : 0, IdCompanion, "Desk companion");
         AppendMenuW(menu, config.Sound.Muted ? 0 : 8u, IdMute, "Ambient sound");
@@ -109,6 +109,7 @@ sealed unsafe class TrayIcon : IDisposable
             case IdQuit: return MenuResult.Quit;
             case >= IdPreset:
                 config.Scene = all[id - IdPreset].Scene with { };
+                config.LocalWeather.Enabled = false; // choosing a look takes over from the real weather
                 config.Enabled = true;
                 return MenuResult.Changed;
             default: return MenuResult.None;

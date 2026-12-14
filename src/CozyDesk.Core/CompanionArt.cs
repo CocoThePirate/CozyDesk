@@ -143,9 +143,78 @@ public static class CompanionArt
         "...KKKKKKKKK",
     ];
 
+    static readonly string[] PandaCurl =
+    [
+        "", "", "", "", "", "",
+        ".........KKKKKK",
+        ".KKK..KKKOOOOOOKK",
+        "KWWWKKWWWKOOOOOOOK",
+        "KWOOOOOOWKOOOOOOOK",
+        ".KOWOOWOKOOOOOOOOOK",
+        "KOWCOOCWOKOOOOOOOOK",
+        "KWWOWWOWWKKKKKKKKOK",
+        ".KWWNNWWKTTOOTTOOKK",
+        "..KKKKKKDKTTOOTTOOK",
+        "....KKKKKKKKKKKKKK",
+    ];
+
+    static readonly string[] PandaCurlOut =
+    [
+        "", "", "", "", "", "", "",
+        ".KKK..KKKKKKKKKK",
+        "KWWWKKWWWKOOOOOOKK",
+        "KWOOOOOOWKOOOOOOOK",
+        ".KOWOOWOKOOOOOOOOOK",
+        "KOWCOOCWOKOOOOOOOOK",
+        "KWWOWWOWWKKKKKKKKOK",
+        ".KWWNNWWKTTOOTTOOKK",
+        "..KKKKKKDKTTOOTTOOK",
+        "....KKKKKKKKKKKKKK",
+    ];
+
+    static readonly string[] OwlSit =
+    [
+        "...K..........K",
+        "...KUK......KUK",
+        "...KUUKKKKKKUUK",
+        "...KUUUUUUUUUUK",
+        "...KUWWWUUWWWUK",
+        "...KWIIWUUWIIWK",
+        "...KWJEWYYWEJWK",
+        "...KUWWWYYWWWUK",
+        "..KDUUWWWWWWUUDK",
+        "..KDDWWDWWDWWDDK",
+        "..KDDWWWWWWWWDDK",
+        "..KDDWDWWDWWDDDK",
+        "..KDDWWWWWWWWDDK",
+        "...KDDWWWWWWDDK",
+        "....KKYYKKYYKK",
+        "......KK..KK",
+    ];
+
+    static readonly string[] OwlFlap =
+    [
+        "...K..........K",
+        "...KUK......KUK",
+        "...KUUKKKKKKUUK",
+        "...KUUUUUUUUUUK",
+        "...KUWWWUUWWWUK",
+        "...KWIIWUUWIIWK",
+        "K..KWJEWYYWEJWK..K",
+        "KKKKUWWWYYWWWUKKKK",
+        "KDDDUUWWWWWWUUDDDK",
+        ".KDDDWWDWWDWWDDDK",
+        "..KKDWWWWWWWWDKK",
+        "...KDWDWWDWWDDK",
+        "...KDWWWWWWWWDK",
+        "...KKDWWWWWWDKK",
+        "....KKYYKKYYKK",
+        "......KK..KK",
+    ];
+
     /// <summary>Draws one animation step.</summary>
     /// <param name="pettedAt">Tick of the last click, for the floating heart. Use a large negative number for never.</param>
-    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt)
+    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false)
     {
         pixels[..(Width * Height)].Clear();
         bool petted = tick - pettedAt is >= 0 and < HeartTicks;
@@ -172,6 +241,16 @@ public static class CompanionArt
                 Stamp(pixels, exhale ? FoxCurlOut : FoxCurl, kind, !awake || blink);
                 if (!awake) Snore(pixels, tick, 5);
                 break;
+            case CompanionKind.RedPanda:
+                // The heaviest sleeper of them all: only a pat opens those eyes.
+                Stamp(pixels, exhale ? PandaCurlOut : PandaCurl, kind, !petted);
+                if (!petted) Snore(pixels, tick, 5);
+                break;
+            case CompanionKind.Owl:
+                bool up = night || petted;
+                Stamp(pixels, up && (petted ? tick % 4 < 2 : tick % 90 is >= 60 and < 70 && tick % 4 < 2) ? OwlFlap : OwlSit, kind, !up || blink);
+                if (!up) Snore(pixels, tick, 13);
+                break;
             case CompanionKind.Mug:
                 Stamp(pixels, MugBody, kind, blink);
                 Steam(pixels, tick, weather is Weather.Rain or Weather.Snow ? 3 : 2);
@@ -191,16 +270,21 @@ public static class CompanionArt
     {
         'K' => kind == CompanionKind.Mug ? 0xFF4A2C2A : 0xFF3B2A2E,
         'G' => 0xFF9AA0AE,
-        'D' => 0xFF767C8C,
+        'D' => kind switch { CompanionKind.RedPanda => 0xFF4B2E30, CompanionKind.Owl => 0xFF6E4A35, _ => 0xFF767C8C },
+        'T' => 0xFFE6A165,
+        'U' => 0xFF94694A,
+        'Y' => 0xFFF0A63A,
+        'J' => eyesShut ? 0xFF5A3428 : 0xFFF7C948,
+        'I' => eyesShut ? 0xFFFFF6E9 : 0xFFF7C948,
         'W' => 0xFFFFF6E9,
         'P' => 0xFFF2A7B0,
-        'N' => kind == CompanionKind.Fox ? 0xFF3B2A2E : 0xFFD9737F,
-        'O' => 0xFFE8853D,
+        'N' => kind is CompanionKind.Fox or CompanionKind.RedPanda ? 0xFF3B2A2E : 0xFFD9737F,
+        'O' => kind == CompanionKind.RedPanda ? 0xFFBF5630 : 0xFFE8853D,
         'R' => 0xFFE9DCC6,
         'B' => 0xFF7A4B32,
         // Eyes: "E" is open by default, "C" closed by default; both follow eyesShut.
         'E' or 'C' => eyesShut
-            ? kind switch { CompanionKind.Cat => 0xFF5C6170, CompanionKind.Fox => 0xFF9C4F1E, _ => 0xFFA08B78 }
+            ? kind switch { CompanionKind.Cat => 0xFF5C6170, CompanionKind.Fox => 0xFF9C4F1E, CompanionKind.RedPanda => 0xFF8A3A22, CompanionKind.Owl => 0xFF5A3428, _ => 0xFFA08B78 }
             : 0xFF2A1E22,
         _ => 0,
     };

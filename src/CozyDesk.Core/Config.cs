@@ -6,7 +6,7 @@ namespace CozyDesk.Core;
 
 public enum Weather { Snow, Sakura, Autumn, Rain, Fireflies }
 public enum FrameMode { Eco, Balanced, Smooth }
-public enum CompanionKind { Cat, Fox, Mug }
+public enum CompanionKind { Cat, Fox, Mug, RedPanda, Owl }
 public enum Theme { WarmEspresso, FrostedMorning }
 
 /// <summary>Everything a preset captures: how the weather looks and moves.</summary>
@@ -32,6 +32,9 @@ public sealed record Scene
 
     /// <summary>Whether this weather leaves something on the taskbar that can be swept away.</summary>
     [JsonIgnore] public bool CanSweep => Accumulate && Weather is (Weather.Snow or Weather.Sakura or Weather.Autumn);
+
+    /// <summary>Snow heavy enough to frost the corners of the screen.</summary>
+    [JsonIgnore] public bool IsBlizzard => Weather == Weather.Snow && Density > 88;
 
     public void Sanitize()
     {
@@ -85,6 +88,26 @@ public sealed record Sound
     [JsonIgnore] public bool Audible => !Muted && Volume > 0 && (Rain > 0 || Fire > 0 || Wind > 0);
 }
 
+/// <summary>Copying the real weather. Off until the user names a place, because it needs the internet.</summary>
+public sealed record Mirror
+{
+    public bool Enabled { get; set; }
+    public string Place { get; set; } = "";
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
+    /// <summary>On dry days show the user's own scene instead of an empty sky.</summary>
+    public bool OwnSceneWhenDry { get; set; }
+
+    [JsonIgnore] public bool Active => Enabled && Place.Length > 0;
+
+    public void Sanitize()
+    {
+        Place ??= "";
+        Latitude = Limits.Clamp(Latitude, -90, 90, 0);
+        Longitude = Limits.Clamp(Longitude, -180, 180, 0);
+    }
+}
+
 public sealed record CozyConfig
 {
     public const int CurrentVersion = 2;
@@ -92,6 +115,11 @@ public sealed record CozyConfig
     public int Version { get; set; } = CurrentVersion;
     public bool Enabled { get; set; } = true;
     public Scene Scene { get; set; } = new();
+    public Mirror LocalWeather { get; set; } = new();
+    /// <summary>Let things settle on window tops and app bars. Off by default, because it looks at the windows' pixels.</summary>
+    public bool SettleOnWindows { get; set; }
+    /// <summary>Ice in the top corners of the screen during a blizzard.</summary>
+    public bool FrostedCorners { get; set; } = true;
     public FrameMode FrameMode { get; set; } = FrameMode.Balanced;
     public bool AllMonitors { get; set; }
     /// <summary>Let piles melt by themselves. When off, they stay until swept.</summary>
@@ -119,6 +147,8 @@ public sealed record CozyConfig
         Scene ??= new();
         Scene.Sanitize();
         Monitor ??= "";
+        LocalWeather ??= new();
+        LocalWeather.Sanitize();
         Companion ??= new();
         if (!Enum.IsDefined(Companion.Kind)) Companion.Kind = CompanionKind.Cat;
         Companion.Size = Limits.Clamp(Companion.Size, 1, 4, 1);
@@ -202,6 +232,12 @@ public sealed record EngineStatus
     public int Particles { get; set; }
     public string State { get; set; } = "";
     public bool HotkeyOk { get; set; } = true;
+    /// <summary>What is on screen now, which differs from the saved scene while copying the real weather.</summary>
+    public Scene Scene { get; set; } = new();
+    /// <summary>False when the real sky is dry, so nothing is falling.</summary>
+    public bool Falling { get; set; } = true;
+    /// <summary>The real weather in words, or why it is unavailable. Empty when not used.</summary>
+    public string Local { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

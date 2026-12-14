@@ -32,6 +32,11 @@ sealed class Graphics : IDisposable
     /// <summary>Every animation frame of the tractor (top row) and the raker (bottom row).</summary>
     public ID2D1Bitmap1 Sweepers => _sweepers ??= CreateSweepers();
     ID2D1Bitmap1? _sweepers;
+    FrostArt? _frostArt;
+    Task<FrostArt>? _frostDrawing;
+    ID2D1Bitmap1? _frost;
+    uint[] _frostPixels = [];
+    int _frostStage;
     public SpriteAtlas Atlas { get; private set; } = null!;
 
     // Grown when a monitor is added, never while animating.
@@ -82,6 +87,40 @@ sealed class Graphics : IDisposable
                 new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
     }
 
+    /// <summary>Ice for the top-left corner. Null for a moment while it is first drawn, in the background
+    /// so the snow does not stutter. Afterwards it is only updated when it has visibly grown.</summary>
+    public unsafe ID2D1Bitmap1? Frost(float growth, float scale)
+    {
+        const int stages = 160;
+        if (_frostArt is null || _frostArt.Width < (int)(FrostArt.BaseWidth * scale))
+        {
+            _frostDrawing ??= Task.Run(() => new FrostArt(scale));
+            if (!_frostDrawing.IsCompleted) return null;
+            _frost?.Dispose();
+            _frostArt = _frostDrawing.Result;
+            _frostDrawing = null;
+            _frostPixels = new uint[_frostArt.Width * _frostArt.Height];
+            _frost = Context.CreateBitmap(new SizeI(_frostArt.Width, _frostArt.Height), 0, 0,
+                new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
+            _frostStage = -1;
+        }
+        int stage = (int)(growth * stages);
+        if (stage != _frostStage)
+        {
+            _frostStage = stage;
+            _frostArt.Compose(_frostPixels, growth);
+            fixed (uint* p = _frostPixels) _frost!.CopyFromMemory((nint)p, (uint)_frostArt.Width * 4);
+        }
+        return _frost!;
+    }
+
+    /// <summary>Melted: hand the memory back.</summary>
+    public void DropFrost()
+    {
+        _frost?.Dispose();
+        (_frost, _frostArt, _frostDrawing, _frostPixels) = (null, null, null, []);
+    }
+
     public void EnsureAtlas(float scale)
     {
         scale = MathF.Round(Math.Clamp(scale, 0.5f, 6) * 4) / 4;
@@ -105,6 +144,7 @@ sealed class Graphics : IDisposable
     {
         Atlas?.Dispose();
         _sweepers?.Dispose();
+        _frost?.Dispose();
         WireBrush.Dispose();
         Batch.Dispose();
         Context.Dispose();
@@ -138,7 +178,7 @@ sealed unsafe class Overlay : IDisposable
     readonly IDCompositionTarget _compositionTarget;
     readonly IDCompositionVisual _visual;
     readonly ID2D1PathGeometry1 _wire;
-    readonly int _bulbs;
+    readonly int _bulbs, _pileSprites;
     readonly float _bulbStep;
     int _count;
     float _time;
@@ -171,6 +211,7 @@ sealed unsafe class Overlay : IDisposable
 
         _bulbs = Math.Max(2, (int)(bounds.Width / (BulbSpacing * scale)));
         _bulbStep = bounds.Width / (float)_bulbs;
+        _pileSprites = (int)(bounds.Width / ParticleField.PileColumnWidth) + 2;
         _wire = g.NewGeometry();
         using (var sink = _wire.Open())
         {
@@ -183,7 +224,7 @@ sealed unsafe class Overlay : IDisposable
             sink.EndFigure(FigureEnd.Open);
             sink.Close();
         }
-        g.EnsureCapacity(ParticleField.Capacity + (int)(bounds.Width / ParticleField.PileColumnWidth) + 2 + _bulbs * 2);
+        g.EnsureCapacity(ParticleField.Capacity + _pileSprites * 3 + _bulbs * 2);
     }
 
     public static void RegisterWindowClass() => RegisterClass(ClassNameText, &WndProc);
@@ -207,7 +248,14 @@ sealed unsafe class Overlay : IDisposable
         _time += dt;
         _count = 0;
         float opacity = (float)scene.Opacity / 100, fade = Math.Min(1, intensity * 2.5f);
-        if (Field.HasPile) AddPile(opacity * fade);
+        if (Field.HasPile) AddPile(Field.Pile, 0, Field.Pile.Length - 1, Field.Ground, opacity * fade);
+        if (Field.HasLedgeSnow)
+            for (int i = 0; i < Field.Ledges.Length; i++)
+            {
+                var ledge = Field.Ledges[i];
+                int first = (int)(ledge.Left / ParticleField.PileColumnWidth), last = (int)(ledge.Right / ParticleField.PileColumnWidth);
+                if (_count + last - first < _pileSprites * 3) AddPile(Field.LedgePile(i), first, last, ledge.Y, opacity * fade);
+            }
         foreach (ref readonly var p in Field.Particles) AddParticle(in p, opacity * fade);
         int beforeLights = _count;
         if (scene.FairyLights) AddLights(opacity * fade);
@@ -217,6 +265,15 @@ sealed unsafe class Overlay : IDisposable
         dc.BeginDraw();
         dc.Transform = Matrix3x2.Identity;
         dc.Clear(new Color4(0, 0, 0, 0));
+        if (Field.Frost > 0 && _g.Frost(Field.Frost, Scale) is { } ice)
+        {
+            // Monitors share one picture, made for the sharpest of them.
+            var corner = new RawRectF(0, 0, FrostArt.BaseWidth * Scale, FrostArt.BaseHeight * Scale);
+            dc.DrawBitmap(ice, corner, opacity * fade, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
+            dc.Transform = new Matrix3x2(-1, 0, 0, 1, Bounds.Width, 0); // mirrored into the other corner
+            dc.DrawBitmap(ice, corner, opacity * fade, Vortice.Direct2D1.InterpolationMode.Linear, null, null);
+            dc.Transform = Matrix3x2.Identity;
+        }
         if (_count > beforeLights)
         {
             dc.AntialiasMode = AntialiasMode.PerPrimitive;
@@ -300,15 +357,14 @@ sealed unsafe class Overlay : IDisposable
         return new(cos * sx, sin * sx, -sin * sy, cos * sy, x, y);
     }
 
-    void AddPile(float opacity)
+    void AddPile(ReadOnlySpan<float> pile, int first, int last, float ground, float opacity)
     {
-        var pile = Field.Pile;
-        for (int i = 0; i < pile.Length; i++)
+        for (int i = first; i <= last; i++)
         {
             float h = pile[i];
             if (h < 0.3f) continue;
             Add(SpriteAtlas.Pile, ParticleField.PileColumnWidth, h, Vector3.One, opacity * Math.Min(1, h / 2),
-                Matrix3x2.CreateTranslation((i + 0.5f) * ParticleField.PileColumnWidth, Field.Ground - h / 2));
+                Matrix3x2.CreateTranslation((i + 0.5f) * ParticleField.PileColumnWidth, ground - h / 2));
         }
     }
 

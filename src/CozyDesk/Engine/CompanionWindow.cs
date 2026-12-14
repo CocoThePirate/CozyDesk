@@ -85,12 +85,12 @@ sealed unsafe class CompanionWindow : IDisposable
     }
 
     /// <summary>Advances one animation step, touching the screen only if something changed.</summary>
-    public void Tick(CompanionKind kind, Weather weather)
+    public void Tick(CompanionKind kind, Weather weather, bool night)
     {
         if (_dc == 0) return;
         _clock += CompanionArt.TicksPerSecond / (float)StepsPerSecond;
-        if (_detailed) DetailedArt.Compose(_art, _columns, _rows, kind, weather, _clock, _pettedAt);
-        else CompanionArt.Compose(_art, kind, weather, (int)_clock, (int)_pettedAt);
+        if (_detailed) DetailedArt.Compose(_art, _columns, _rows, kind, weather, _clock, _pettedAt, night);
+        else CompanionArt.Compose(_art, kind, weather, (int)_clock, (int)_pettedAt, night);
         if (!_art.AsSpan().SequenceEqual(_drawn))
         {
             _art.CopyTo(_drawn, 0);
