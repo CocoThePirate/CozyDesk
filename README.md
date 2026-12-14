@@ -22,6 +22,7 @@ Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/la
 - **Ambient sound**: rain, fireplace and wind, synthesized live. There are no audio files.
 - **Live controls**: density, opacity, size, fall speed, wind, gustiness and ramp-up time.
 - **Presets**: six built in, plus your own.
+- **Your choice of screen**: pick any monitor for the weather and companion, or show weather on all of them.
 - **Steps aside by itself** for fullscreen apps, battery saver, low battery, a locked PC or a display that is off.
 
 | Warm Espresso | Frosted Morning |
@@ -54,6 +55,7 @@ Prefer not to install? Use one of these instead:
 | --- | --- |
 | Toggle everything | `Ctrl+Alt+C`, or left-click the tray icon |
 | Presets, sound, companion, quit | Right-click the tray icon |
+| Choose the monitor | Control window → System → Screen |
 | Change the shortcut | Control window → System → Toggle shortcut |
 | Delete a saved preset | Right-click it |
 
@@ -89,10 +91,10 @@ CozyDesk.exe --settings   control window (WPF), a separate process
 - **Rendering**: each monitor gets one `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW` window with a DirectComposition swap chain. Every particle is a sprite from one pre-rendered atlas, drawn by Direct2D in a single batch. With particles spread over the whole screen, dirty rectangles would cover nearly everything, so CozyDesk caps the frame rate instead.
 - **One loop**: a single thread sleeps on a high-resolution timer until the next deadline. Particles live in a fixed pool that is never reallocated.
 - **Two GPUs**: on hybrid laptops it renders on the integrated GPU, so the discrete one is not woken up.
-- **Pausing**: fullscreen detection works per monitor, so a film on one screen does not stop the snow on the other. After 15 seconds with nothing showing, all GPU memory is released.
+- **Pausing**: fullscreen detection works per monitor, so a film on one screen does not stop the snow on the other. If the monitor you chose is unplugged, the Windows main display is used until it returns. After 15 seconds with nothing showing, all GPU memory is released.
 - **Why not a web view?** A transparent browser surface the size of the screen costs several processes and far more memory than the rest of the app put together.
 
-Settings are saved to `%APPDATA%\CozyDesk\config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else.
+Settings are saved to `%APPDATA%\CozyDesk\config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else; copies with different homes can run side by side.
 
 ## Build
 

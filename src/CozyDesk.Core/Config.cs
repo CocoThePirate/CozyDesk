@@ -87,6 +87,8 @@ public sealed record CozyConfig
     public Scene Scene { get; set; } = new();
     public FrameMode FrameMode { get; set; } = FrameMode.Balanced;
     public bool AllMonitors { get; set; }
+    /// <summary>Monitor for the weather and companion. Empty follows the Windows main display.</summary>
+    public string Monitor { get; set; } = "";
     public bool PauseOnFullscreen { get; set; } = true;
     public bool PauseOnBatterySaver { get; set; } = true;
     /// <summary>Pause below this charge while unplugged. 0 turns the rule off.</summary>
@@ -107,6 +109,7 @@ public sealed record CozyConfig
         Version = CurrentVersion;
         Scene ??= new();
         Scene.Sanitize();
+        Monitor ??= "";
         Companion ??= new();
         if (!Enum.IsDefined(Companion.Kind)) Companion.Kind = CompanionKind.Cat;
         Companion.Position = Limits.Clamp(Companion.Position, 0, 1, 0.82);

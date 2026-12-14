@@ -28,6 +28,7 @@ public partial class ControlWindow : Window
     nint _hwnd, _engine;
     bool _refreshing, _hotkeyOk = true, _naming;
     Button? _hotkeyButton;
+    StackPanel _screenCard = null!;
 
     public ControlWindow()
     {
@@ -76,6 +77,7 @@ public partial class ControlWindow : Window
                 Dispatcher.BeginInvoke(() => Show(status)); // answer the engine first, draw later
             return 1;
         }
+        if (message == Native.WM_DISPLAYCHANGE) Dispatcher.BeginInvoke(Refresh);
         if (message == (int)Ipc.Command && w == Ipc.OpenSettings)
         {
             handled = true;
@@ -182,6 +184,9 @@ public partial class ControlWindow : Window
         Slider(sound, "Fireplace", 0, 100, 1, v => $"{v:0}%", () => _config.Sound.Fire, v => _config.Sound.Fire = v);
         Slider(sound, "Gentle wind", 0, 100, 1, v => $"{v:0}%", () => _config.Sound.Wind, v => _config.Sound.Wind = v);
 
+        _screenCard = Card(SystemPage);
+        _refresh.Add(BuildScreens);
+
         var performance = Card(SystemPage);
         performance.Children.Add(Label("Frame rate"));
         var modes = new UniformGrid { Rows = 1, Margin = new(-2, 6, -2, 4) };
@@ -193,7 +198,7 @@ public partial class ControlWindow : Window
             modes.Children.Add(segment);
         }
         performance.Children.Add(modes);
-        Toggle(performance, "Show on all monitors", "Each extra screen adds GPU work", () => _config.AllMonitors, v => _config.AllMonitors = v);
+        Toggle(performance, "Show on all monitors", "The companion stays on the chosen screen", () => _config.AllMonitors, v => _config.AllMonitors = v);
 
         var pause = Card(SystemPage);
         Toggle(pause, "Pause for fullscreen apps", "Games and films get the screen to themselves", () => _config.PauseOnFullscreen, v => _config.PauseOnFullscreen = v);
@@ -222,6 +227,43 @@ public partial class ControlWindow : Window
         }
         button.Checked += (_, _) => Run(true);
         if (button is not RadioButton) button.Unchecked += (_, _) => Run(false);
+    }
+
+    /// <summary>A small map of the connected monitors, laid out as they are in Windows. Hidden when there is only one.</summary>
+    void BuildScreens()
+    {
+        const double maxWidth = 330, maxHeight = 92;
+        _screenCard.Children.Clear();
+        var displays = Displays.List();
+        ((Border)_screenCard.Parent).Visibility = displays.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (displays.Count < 2) return;
+
+        int home = Displays.HomeIndex(displays, _config.Monitor);
+        bool missing = _config.Monitor.Length > 0 && !displays.Exists(d => d.Id.Equals(_config.Monitor, StringComparison.OrdinalIgnoreCase));
+        _screenCard.Children.Add(Label("Screen"));
+        _screenCard.Children.Add(Note(missing ? "Your chosen screen is unplugged, so the main one is used for now" : "Where the weather and companion appear"));
+
+        int left = displays.Min(d => d.Bounds.Left), top = displays.Min(d => d.Bounds.Top);
+        double width = displays.Max(d => d.Bounds.Right) - left, height = displays.Max(d => d.Bounds.Bottom) - top;
+        double scale = Math.Min(maxWidth / width, maxHeight / height);
+        var map = new Canvas { Width = width * scale, Height = height * scale, Margin = new(0, 10, 0, 4) };
+        for (int i = 0; i < displays.Count; i++)
+        {
+            var d = displays[i];
+            string size = $"{d.Bounds.Width}×{d.Bounds.Height}";
+            var tile = new RadioButton
+            {
+                Style = (Style)FindResource("ScreenTile"), GroupName = "Screen", IsChecked = i == home,
+                Width = d.Bounds.Width * scale, Height = d.Bounds.Height * scale, FontSize = 11,
+                Content = new TextBlock { Text = d.Primary ? size + "\nWindows main" : size, TextAlignment = TextAlignment.Center },
+            };
+            AutomationProperties.SetName(tile, $"Screen {i + 1}, {size}{(d.Primary ? ", Windows main" : "")}");
+            Canvas.SetLeft(tile, (d.Bounds.Left - left) * scale);
+            Canvas.SetTop(tile, (d.Bounds.Top - top) * scale);
+            OnUserCheck(tile, _ => _config.Monitor = d.Primary ? "" : d.Id);
+            map.Children.Add(tile);
+        }
+        _screenCard.Children.Add(map);
     }
 
     StackPanel Card(Panel page)

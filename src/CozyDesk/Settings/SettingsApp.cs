@@ -10,7 +10,7 @@ static class SettingsApp
 {
     public static int Launch()
     {
-        using var single = new Mutex(true, @"Local\CozyDesk.Settings", out bool first);
+        using var single = new Mutex(true, @"Local\CozyDesk.Settings" + Ipc.Instance, out bool first);
         if (!first) return 0; // the engine brings an open window forward by itself
 
         if (Native.FindWindowW(Ipc.EngineClass, null) == 0)

@@ -24,7 +24,10 @@ sealed unsafe class EngineApp : IDisposable
         public readonly nint Monitor = monitor;
         public readonly RectI Bounds = bounds;
         public readonly float Scale = scale;
+        /// <summary>The Windows main display, which has the main taskbar.</summary>
         public readonly bool Primary = primary;
+        /// <summary>The screen the user chose: the companion lives here.</summary>
+        public bool Home;
         public readonly ParticleField Field = new((uint)Environment.TickCount | 1);
         public Overlay? Overlay;
         public int Ground;
@@ -32,7 +35,6 @@ sealed unsafe class EngineApp : IDisposable
     }
 
     static EngineApp? s_instance;
-    static readonly List<(nint Handle, RectI Bounds, bool Primary)> s_enumerated = [];
 
     readonly ConfigStore _store = ConfigStore.Default();
     readonly nint _hwnd, _timer;
@@ -106,7 +108,12 @@ sealed unsafe class EngineApp : IDisposable
             MsgWaitForMultipleObjectsEx(1, &timer, 5000, 0x4FF /* QS_ALLINPUT */, 4 /* INPUTAVAILABLE */);
         }
         if (double.IsFinite(_saveAt)) _store.Save(_config);
-        if (IsWindow(_settings)) PostMessageW(_settings, WM_CLOSE, 0, 0);
+        if (IsWindow(_settings))
+        {
+            uint id = ProcessOf(_settings);
+            PostMessageW(_settings, WM_CLOSE, 0, 0);
+            WaitForProcess(id, 3000); // both processes share one file, so leave together
+        }
     }
 
     /// <summary>Does whatever is due and returns the time of the next deadline.</summary>
@@ -233,17 +240,17 @@ sealed unsafe class EngineApp : IDisposable
     void UpdateVisibility()
     {
         double now = Now;
-        bool any = false, primaryActive = false;
+        bool any = false, homeActive = false;
         foreach (var s in _screens)
         {
             bool active = Active(s);
             any |= active;
-            primaryActive |= active && s.Primary;
+            homeActive |= active && s.Home;
             if (!active) s.Overlay?.Show(false);
-            if (s.Primary) _companion.Place(s.Bounds, s.Ground, s.Scale, _config.Companion.Position);
+            if (s.Home) _companion.Place(s.Bounds, s.Ground, s.Scale, _config.Companion.Position);
         }
-        _companion.Show(primaryActive && _config.Enabled && _config.Companion.Visible);
-        _soundscape.Set(_config.Sound, primaryActive && _config.Enabled);
+        _companion.Show(homeActive && _config.Enabled && _config.Companion.Visible);
+        _soundscape.Set(_config.Sound, homeActive && _config.Enabled);
 
         if (any) _hiddenSince = now;
         else if (_graphics is not null && now - _hiddenSince > ReleaseGraphicsAfter)
@@ -294,27 +301,22 @@ sealed unsafe class EngineApp : IDisposable
     void FindScreens()
     {
         ReleaseGraphics();
-        s_enumerated.Clear();
-        EnumDisplayMonitors(0, 0, &OnMonitor, 0);
+        var displays = Displays.List();
+        int home = Displays.HomeIndex(displays, _config.Monitor);
         var old = _screens.ToList();
         _screens.Clear();
-        foreach (var (handle, bounds, primary) in s_enumerated)
+        for (int i = 0; i < displays.Count; i++)
         {
-            if (!primary && !_config.AllMonitors) continue;
+            if (i != home && !_config.AllMonitors) continue;
+            var d = displays[i];
             uint dpi = 96, y;
-            GetDpiForMonitor(handle, 0, &dpi, &y);
+            GetDpiForMonitor(d.Handle, 0, &dpi, &y);
             float scale = dpi / 96f;
-            _screens.Add(old.Find(s => s.Monitor == handle && s.Bounds == bounds && s.Scale == scale && s.Primary == primary)
-                ?? new(handle, bounds, scale, primary));
+            var screen = old.Find(s => s.Monitor == d.Handle && s.Bounds == d.Bounds && s.Scale == scale && s.Primary == d.Primary)
+                ?? new(d.Handle, d.Bounds, scale, d.Primary);
+            screen.Home = i == home;
+            _screens.Add(screen);
         }
-    }
-
-    [UnmanagedCallersOnly]
-    static int OnMonitor(nint monitor, nint dc, RectI* rect, nint data)
-    {
-        MONITORINFO info = new() { Size = (uint)sizeof(MONITORINFO) };
-        if (GetMonitorInfoW(monitor, &info)) s_enumerated.Add((monitor, info.Monitor, (info.Flags & 1) != 0));
-        return 1;
     }
 
     // ---------------------------------------------------------------- settings
@@ -333,7 +335,7 @@ sealed unsafe class EngineApp : IDisposable
         _config = next;
         if (old.Hotkey != next.Hotkey) RegisterHotkey();
         if (old.StartWithWindows != next.StartWithWindows) ApplyAutostart();
-        if (old.AllMonitors != next.AllMonitors) FindScreens();
+        if (old.AllMonitors != next.AllMonitors || old.Monitor != next.Monitor) FindScreens();
         _saveAt = Now + SaveDelay;
         if (old.Enabled != next.Enabled) _trayTip = "";
         _nextPolicy = 0;

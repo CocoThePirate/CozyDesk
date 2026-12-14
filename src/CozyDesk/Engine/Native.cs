@@ -32,7 +32,8 @@ static unsafe partial class Native
     [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int W, H; }
     [StructLayout(LayoutKind.Sequential)] public struct MSG { public nint Hwnd; public uint Message; public nint W, L; public uint Time; public POINT Pt; }
     [StructLayout(LayoutKind.Sequential)] public struct COPYDATASTRUCT { public nint Data; public int Size; public nint Ptr; }
-    [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public uint Size; public RectI Monitor, Work; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)] public struct MONITORINFOEX { public uint Size; public RectI Monitor, Work; public uint Flags; public fixed char Device[32]; }
+    [StructLayout(LayoutKind.Sequential)] public struct DISPLAY_DEVICE { public uint Size; public fixed char Name[32]; public fixed char Text[128]; public uint State; public fixed char Id[128]; public fixed char Key[128]; }
     [StructLayout(LayoutKind.Sequential)] public struct SYSTEM_POWER_STATUS { public byte AC, BatteryFlag, Percent, Saver; public uint Life, FullLife; }
     [StructLayout(LayoutKind.Sequential)] public struct BLENDFUNCTION { public byte Op, Flags, Alpha, Format; }
     [StructLayout(LayoutKind.Sequential)]
@@ -98,7 +99,8 @@ static unsafe partial class Native
     [LibraryImport("user32")] public static partial int GetClassNameW(nint h, char* buffer, int max);
     [LibraryImport("user32")] public static partial nint GetWindowLongPtrW(nint h, int index);
     [LibraryImport("user32")] public static partial nint MonitorFromWindow(nint h, uint flags);
-    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetMonitorInfoW(nint m, MONITORINFO* info);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetMonitorInfoW(nint m, MONITORINFOEX* info);
+    [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool EnumDisplayDevicesW(char* device, uint index, DISPLAY_DEVICE* info, uint flags);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool EnumDisplayMonitors(nint dc, nint clip, delegate* unmanaged<nint, nint, RectI*, nint, int> proc, nint data);
     [LibraryImport("user32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool RegisterHotKey(nint h, int id, uint mods, uint vk);
@@ -138,6 +140,26 @@ static unsafe partial class Native
     [LibraryImport("kernel32")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetProcessInformation(nint p, int cls, void* info, uint size);
     [LibraryImport("kernel32", EntryPoint = "K32GetProcessMemoryInfo")][return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetProcessMemoryInfo(nint p, PROCESS_MEMORY_COUNTERS_EX2* c, uint size);
+
+    [LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint h, uint* pid);
+
+    public static uint ProcessOf(nint window)
+    {
+        uint id = 0;
+        if (window != 0) GetWindowThreadProcessId(window, &id);
+        return id;
+    }
+
+    public static void WaitForProcess(uint id, int milliseconds)
+    {
+        if (id == 0) return;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)id);
+            process.WaitForExit(milliseconds);
+        }
+        catch (ArgumentException) { } // already gone
+    }
 
     /// <summary>Private working set in MB: the number Task Manager shows.</summary>
     public static double PrivateMemoryMb()
@@ -197,7 +219,10 @@ static unsafe partial class Native
 /// <summary>Messages exchanged between the engine, the control window and command-line launches.</summary>
 static class Ipc
 {
-    public const string EngineClass = "CozyDesk.Engine";
+    /// <summary>Copies with their own COZYDESK_HOME are separate instances, so a portable or test copy can run alongside.</summary>
+    public static readonly string Instance = Environment.GetEnvironmentVariable("COZYDESK_HOME") is { Length: > 0 } home
+        ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(home.ToUpperInvariant())), 0, 6) : "";
+    public static readonly string EngineClass = "CozyDesk.Engine" + Instance;
     public const uint Command = Native.WM_APP + 1;
     public const nint OpenSettings = 1, Toggle = 2, Quit = 3;
     // WM_COPYDATA kinds.
