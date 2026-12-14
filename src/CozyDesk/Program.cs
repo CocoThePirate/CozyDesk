@@ -25,7 +25,7 @@ static class Program
             nint engine = Native.FindWindowW(Ipc.EngineClass, null);
             uint engineId = Native.ProcessOf(engine);
             Native.AllowSetForegroundWindow(uint.MaxValue);
-            if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Ipc.OpenSettings, 0);
+            if (engine != 0) Native.PostMessageW(engine, Ipc.Command, quit ? Ipc.Quit : Has("--toggle") ? Ipc.Toggle : Has("--sweep") ? Ipc.Sweep : Ipc.OpenSettings, 0);
             single.Dispose(); // so a new copy can start the moment the old one is gone
             if (quit) Native.WaitForProcess(engineId, 8000); // an upgrade is about to replace the file
             return 0;

@@ -14,11 +14,14 @@ Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/la
 
 ![Snow, sakura, autumn and rain](docs/weather.png)
 
+![A tractor plowing snow past a large cat, and a man raking leaves past a fox](docs/sweep.png)
+
 - **Five kinds of weather**: snow, sakura petals, maple and oak leaves, rain with splash ripples, and fireflies. All of the art is drawn in code and stays crisp at any DPI.
 - **Never in the way**: the overlay is click-through and stays out of Alt+Tab and the taskbar.
-- **Things settle**: snow, petals and leaves pile up along the top of the taskbar, then melt away.
+- **Things settle**: snow, petals and leaves pile up along the top of the taskbar until you clear them, or melt on their own if you prefer.
+- **Cleanup crew**: press **Clear snow** and a cat drives a tractor across the screen. In autumn and spring, someone comes by with a rake.
 - **Fairy lights** along the top of the screen.
-- **Desk companion**: a cat, a fox or a steaming mug. The cat bats at snowflakes and curls up in the rain. Drag it along the taskbar, click to pet it, right-click to hide it.
+- **Desk companion**: a cat, a fox or a steaming mug. The cat bats at snowflakes and curls up in the rain. Drag it along the taskbar, click to pet it, right-click to hide it. Make it up to four times bigger and it is redrawn with more pixels.
 - **Ambient sound**: rain, fireplace and wind, synthesized live. There are no audio files.
 - **Live controls**: density, opacity, size, fall speed, wind, gustiness and ramp-up time.
 - **Presets**: six built in, plus your own.
@@ -55,13 +58,14 @@ Prefer not to install? Use one of these instead:
 | --- | --- |
 | Toggle everything | `Ctrl+Alt+C`, or left-click the tray icon |
 | Presets, sound, companion, quit | Right-click the tray icon |
+| Clear snow, leaves or petals | Button at the top of the control window, or right-click the tray icon |
 | Choose the monitor | Control window → System → Screen |
 | Change the shortcut | Control window → System → Toggle shortcut |
 | Delete a saved preset | Right-click it |
 
 On layouts with AltGr (Polish, for example), `Ctrl+Alt+C` is the same as `AltGr+C` and will stop that character from being typed. Choose another shortcut if you need it.
 
-From a terminal: `CozyDesk.exe --background` starts without the window, `--toggle` switches it on or off, and `--quit` stops it.
+From a terminal: `CozyDesk.exe --background` starts without the window, `--toggle` switches it on or off, `--sweep` clears the taskbar, and `--quit` stops it.
 
 ## Performance
 

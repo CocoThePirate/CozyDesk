@@ -148,7 +148,7 @@ sealed unsafe class EngineApp : IDisposable
             if (now >= _nextCritter)
             {
                 _companion.Tick(_config.Companion.Kind, _config.Scene.Weather);
-                _nextCritter = now + 1.0 / CompanionArt.TicksPerSecond;
+                _nextCritter = now + 1.0 / _companion.StepsPerSecond;
             }
             next = Math.Min(next, _nextCritter);
         }
@@ -186,7 +186,7 @@ sealed unsafe class EngineApp : IDisposable
             foreach (var s in _screens)
             {
                 if (!Active(s)) continue;
-                s.Field.Update(dt, _config.Scene, _ramp.Value);
+                s.Field.Update(dt, _config.Scene, _ramp.Value, _config.AutoMelt);
                 s.Overlay ??= new Overlay(_graphics, s.Bounds, s.Scale, s.Field);
                 healthy &= s.Overlay.Render(_config.Scene, _ramp.Value, dt);
                 s.Overlay.Show(true);
@@ -200,6 +200,12 @@ sealed unsafe class EngineApp : IDisposable
             ReleaseGraphics();
             _graphicsRetryAt = now + 2;
         }
+    }
+
+    void Sweep()
+    {
+        if (!_config.Enabled || !_config.Scene.CanSweep) return;
+        foreach (var s in _screens) if (Active(s)) s.Field.StartSweep();
     }
 
     void ReleaseGraphics()
@@ -247,7 +253,7 @@ sealed unsafe class EngineApp : IDisposable
             any |= active;
             homeActive |= active && s.Home;
             if (!active) s.Overlay?.Show(false);
-            if (s.Home) _companion.Place(s.Bounds, s.Ground, s.Scale, _config.Companion.Position);
+            if (s.Home) _companion.Place(s.Bounds, s.Ground, s.Scale, _config.Companion);
         }
         _companion.Show(homeActive && _config.Enabled && _config.Companion.Visible);
         _soundscape.Set(_config.Sound, homeActive && _config.Enabled);
@@ -418,6 +424,7 @@ sealed unsafe class EngineApp : IDisposable
             case Ipc.Command:
                 if (w == Ipc.OpenSettings) OpenSettings();
                 else if (w == Ipc.Toggle) { _config.Enabled = !_config.Enabled; Changed(); }
+                else if (w == Ipc.Sweep) Sweep();
                 else if (w == Ipc.Quit) _quit = true;
                 return true;
             case WM_COPYDATA:
@@ -457,6 +464,7 @@ sealed unsafe class EngineApp : IDisposable
         KillTimer(_hwnd, 1);
         _inMenu = false;
         if (result == MenuResult.Changed) Changed();
+        else if (result == MenuResult.Sweep) Sweep();
         else if (result == MenuResult.Open) OpenSettings();
         else if (result == MenuResult.Quit) _quit = true;
     }

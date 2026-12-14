@@ -282,6 +282,7 @@
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="16,2,16,10">
             <DockPanel>
                 <ToggleButton x:Name="Master" Style="{StaticResource Switch}" DockPanel.Dock="Right" AutomationProperties.Name="Cozy weather"/>
+                <Button x:Name="SweepButton" Style="{StaticResource PillButton}" DockPanel.Dock="Right" Margin="0,0,12,0" VerticalAlignment="Center" FontSize="12" Click="OnSweep"/>
                 <StackPanel>
                     <TextBlock Text="Cozy weather" FontWeight="SemiBold" FontSize="15"/>
                     <TextBlock x:Name="StateText" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,1,0,0" Text="Connecting…"/>

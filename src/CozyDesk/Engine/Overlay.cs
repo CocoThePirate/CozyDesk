@@ -29,6 +29,9 @@ sealed class Graphics : IDisposable
     public ID2D1DeviceContext3 Context { get; }
     public ID2D1SpriteBatch Batch { get; }
     public ID2D1SolidColorBrush WireBrush { get; }
+    /// <summary>Every animation frame of the tractor (top row) and the raker (bottom row).</summary>
+    public ID2D1Bitmap1 Sweepers => _sweepers ??= CreateSweepers();
+    ID2D1Bitmap1? _sweepers;
     public SpriteAtlas Atlas { get; private set; } = null!;
 
     // Grown when a monitor is added, never while animating.
@@ -63,6 +66,22 @@ sealed class Graphics : IDisposable
         Composition = composition!;
     }
 
+    unsafe ID2D1Bitmap1 CreateSweepers()
+    {
+        const int w = SweeperArt.Width, h = SweeperArt.Height, stride = w * SweeperArt.Frames;
+        var sheet = new uint[stride * h * 2];
+        var frame = new uint[w * h];
+        for (int who = 0; who < 2; who++)
+            for (int f = 0; f < SweeperArt.Frames; f++)
+            {
+                SweeperArt.Compose(frame, (Sweeper)who, f);
+                for (int y = 0; y < h; y++) frame.AsSpan(y * w, w).CopyTo(sheet.AsSpan((who * h + y) * stride + f * w));
+            }
+        fixed (uint* p = sheet)
+            return Context.CreateBitmap(new SizeI(stride, h * 2), (nint)p, stride * 4,
+                new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
+    }
+
     public void EnsureAtlas(float scale)
     {
         scale = MathF.Round(Math.Clamp(scale, 0.5f, 6) * 4) / 4;
@@ -85,6 +104,7 @@ sealed class Graphics : IDisposable
     public void Dispose()
     {
         Atlas?.Dispose();
+        _sweepers?.Dispose();
         WireBrush.Dispose();
         Batch.Dispose();
         Context.Dispose();
@@ -210,6 +230,15 @@ sealed unsafe class Overlay : IDisposable
             _g.Batch.AddSprites((uint)_count, _g.Targets, _g.Sources, _g.Colours, _g.Transforms,
                 (uint)sizeof(RawRectF), (uint)sizeof(RawRect), (uint)sizeof(Color4), (uint)sizeof(Matrix3x2));
             dc.DrawSpriteBatch(_g.Batch, 0, (uint)_count, _g.Atlas.Bitmap, Vortice.Direct2D1.BitmapInterpolationMode.Linear, SpriteOptions.ClampToSourceRectangle);
+        }
+        if (Field.Sweeping)
+        {
+            // Whole-number pixels keep the art crisp.
+            float cell = Math.Max(1, MathF.Round(SweeperArt.PixelSize * Scale)), w = SweeperArt.Width, h = SweeperArt.Height;
+            float left = MathF.Round(Field.SweepX - SweeperArt.Blade * cell), top = MathF.Round(Field.Ground - (h - 1) * cell);
+            float sx = Field.SweepFrame * w, sy = (int)Field.Sweeper * h;
+            dc.DrawBitmap(_g.Sweepers, new RawRectF(left, top, left + w * cell, top + h * cell), fade, Vortice.Direct2D1.InterpolationMode.NearestNeighbor,
+                new RawRectF(sx, sy, sx + w, sy + h), null);
         }
         var drawn = dc.EndDraw();
         dc.Target = null;

@@ -108,6 +108,7 @@ public partial class ControlWindow : Window
         if (_refreshing) return;
         _push.Start();
         UpdatePresetSelection();
+        UpdateSweepButton();
         EcoText.Text = EcoLabel();
     }
 
@@ -157,7 +158,8 @@ public partial class ControlWindow : Window
         Slider(motion, "Gustiness", 0, 100, 5, v => $"{v:0}%", () => _config.Scene.Gust, v => _config.Scene.Gust = v);
         Slider(motion, "Ramp-up time", 0, 20, 1, v => v == 0 ? "Instant" : $"{v:0} s", () => _config.Scene.RampSeconds, v => _config.Scene.RampSeconds = v);
         var touches = Card(LookPage);
-        Toggle(touches, "Pile up on the taskbar", "Snow, petals and leaves settle, then melt away", () => _config.Scene.Accumulate, v => _config.Scene.Accumulate = v);
+        Toggle(touches, "Pile up on the taskbar", "Snow, petals and leaves settle there", () => _config.Scene.Accumulate, v => _config.Scene.Accumulate = v);
+        Toggle(touches, "Melt on its own", "Otherwise it stays until you clear it", () => _config.AutoMelt, v => _config.AutoMelt = v);
         Toggle(touches, "Fairy lights", "Strung along the top of the screen", () => _config.Scene.FairyLights, v => _config.Scene.FairyLights = v);
 
         var pet = Card(ExtrasPage);
@@ -176,6 +178,8 @@ public partial class ControlWindow : Window
             pets.Children.Add(tile);
         }
         pet.Children.Add(pets);
+        Slider(pet, "Size", 1, 4, 0.25, v => $"{v:0.##}×", () => _config.Companion.Size, v => _config.Companion.Size = v);
+        Toggle(pet, "Extra detail when large", $"Redrawn with more pixels from {CompanionArt.DetailedFrom:0.#}× up", () => _config.Companion.Detailed, v => _config.Companion.Detailed = v);
 
         var sound = Card(ExtrasPage);
         Toggle(sound, "Ambient sound", "Synthesized live, no audio files", () => !_config.Sound.Muted, v => _config.Sound.Muted = !v);
@@ -349,6 +353,7 @@ public partial class ControlWindow : Window
         Master.IsChecked = _config.Enabled;
         foreach (var action in _refresh) action();
         BuildPresets();
+        UpdateSweepButton();
         EcoText.Text = EcoLabel();
         _refreshing = false;
     }
@@ -477,6 +482,18 @@ public partial class ControlWindow : Window
     }
 
     // ---------------------------------------------------------------- window buttons
+
+    void UpdateSweepButton()
+    {
+        SweepButton.Visibility = _config.Enabled && _config.Scene.CanSweep ? Visibility.Visible : Visibility.Collapsed;
+        SweepButton.Content = TrayIcon.SweepLabel(_config.Scene.Weather);
+    }
+
+    void OnSweep(object sender, RoutedEventArgs e)
+    {
+        if (_push.IsEnabled) Push(); // the engine must know about a just-changed weather first
+        if (_engine != 0) Native.PostMessageW(_engine, Ipc.Command, Ipc.Sweep, 0);
+    }
 
     void OnMinimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void OnClose(object sender, RoutedEventArgs e) => Close();

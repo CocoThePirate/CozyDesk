@@ -71,7 +71,10 @@ sealed unsafe class TrayIcon : IDisposable
         fixed (byte* p = bytes) return CreateIconFromResourceEx(p + offset, length, 1, 0x30000, size, size, 0);
     }
 
-    const int IdToggle = 1, IdOpen = 2, IdCompanion = 3, IdMute = 4, IdQuit = 5, IdPreset = 100;
+    const int IdToggle = 1, IdOpen = 2, IdCompanion = 3, IdMute = 4, IdQuit = 5, IdSweep = 6, IdPreset = 100;
+
+    public static string SweepLabel(Weather weather) =>
+        weather switch { Weather.Snow => "Clear snow", Weather.Sakura => "Rake petals", _ => "Rake leaves" };
 
     /// <summary>Shows the menu at the cursor and applies the choice to <paramref name="config"/>.</summary>
     public MenuResult ShowMenu(CozyConfig config)
@@ -82,6 +85,7 @@ sealed unsafe class TrayIcon : IDisposable
             AppendMenuW(presets, all[i].Scene == config.Scene ? 8u : 0, IdPreset + i, all[i].Name.Replace("&", "&&"));
         AppendMenuW(menu, config.Enabled ? 8u : 0, IdToggle, "Cozy weather\t" + config.Hotkey);
         AppendMenuW(menu, 0x10 /* MF_POPUP */, presets, "Presets");
+        if (config.Enabled && config.Scene.CanSweep) AppendMenuW(menu, 0, IdSweep, SweepLabel(config.Scene.Weather));
         AppendMenuW(menu, 0x800, 0, null);
         AppendMenuW(menu, config.Companion.Visible ? 8u : 0, IdCompanion, "Desk companion");
         AppendMenuW(menu, config.Sound.Muted ? 0 : 8u, IdMute, "Ambient sound");
@@ -100,6 +104,7 @@ sealed unsafe class TrayIcon : IDisposable
             case IdToggle: config.Enabled = !config.Enabled; return MenuResult.Changed;
             case IdCompanion: config.Companion.Visible = !config.Companion.Visible; return MenuResult.Changed;
             case IdMute: config.Sound.Muted = !config.Sound.Muted; return MenuResult.Changed;
+            case IdSweep: return MenuResult.Sweep;
             case IdOpen: return MenuResult.Open;
             case IdQuit: return MenuResult.Quit;
             case >= IdPreset:
@@ -117,4 +122,4 @@ sealed unsafe class TrayIcon : IDisposable
     }
 }
 
-enum MenuResult { None, Changed, Open, Quit }
+enum MenuResult { None, Changed, Sweep, Open, Quit }

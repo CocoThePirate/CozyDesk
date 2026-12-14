@@ -30,6 +30,9 @@ public sealed record Scene
     public bool Accumulate { get; set; } = true;
     public bool FairyLights { get; set; }
 
+    /// <summary>Whether this weather leaves something on the taskbar that can be swept away.</summary>
+    [JsonIgnore] public bool CanSweep => Accumulate && Weather is (Weather.Snow or Weather.Sakura or Weather.Autumn);
+
     public void Sanitize()
     {
         if (!Enum.IsDefined(Weather)) Weather = Weather.Snow;
@@ -63,6 +66,10 @@ public sealed record Companion
 {
     public bool Visible { get; set; } = true;
     public CompanionKind Kind { get; set; } = CompanionKind.Cat;
+    /// <summary>Multiplier, 1 to 4.</summary>
+    public double Size { get; set; } = 1;
+    /// <summary>Redraw with more pixels when large, instead of enlarging the small sprite.</summary>
+    public bool Detailed { get; set; } = true;
     /// <summary>0 (left end of the taskbar) to 1 (right end).</summary>
     public double Position { get; set; } = 0.82;
 }
@@ -87,6 +94,8 @@ public sealed record CozyConfig
     public Scene Scene { get; set; } = new();
     public FrameMode FrameMode { get; set; } = FrameMode.Balanced;
     public bool AllMonitors { get; set; }
+    /// <summary>Let piles melt by themselves. When off, they stay until swept.</summary>
+    public bool AutoMelt { get; set; }
     /// <summary>Monitor for the weather and companion. Empty follows the Windows main display.</summary>
     public string Monitor { get; set; } = "";
     public bool PauseOnFullscreen { get; set; } = true;
@@ -112,6 +121,7 @@ public sealed record CozyConfig
         Monitor ??= "";
         Companion ??= new();
         if (!Enum.IsDefined(Companion.Kind)) Companion.Kind = CompanionKind.Cat;
+        Companion.Size = Limits.Clamp(Companion.Size, 1, 4, 1);
         Companion.Position = Limits.Clamp(Companion.Position, 0, 1, 0.82);
         Sound ??= new();
         Sound.Volume = Limits.Clamp(Sound.Volume, 0, 100, 40);

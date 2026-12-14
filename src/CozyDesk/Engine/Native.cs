@@ -224,7 +224,7 @@ static class Ipc
         ? "." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(home.ToUpperInvariant())), 0, 6) : "";
     public static readonly string EngineClass = "CozyDesk.Engine" + Instance;
     public const uint Command = Native.WM_APP + 1;
-    public const nint OpenSettings = 1, Toggle = 2, Quit = 3;
+    public const nint OpenSettings = 1, Toggle = 2, Quit = 3, Sweep = 4;
     // WM_COPYDATA kinds.
     public const int Hello = 1, ApplyConfig = 2, Status = 3;
 }

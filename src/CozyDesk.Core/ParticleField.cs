@@ -1,7 +1,7 @@
 namespace CozyDesk.Core;
 
 public enum Sprite : byte { SnowSoft, SnowFlake, SnowStar, Petal, PetalSplit, Maple, Oak, Rain, Splash, Firefly }
-public enum Motion : byte { Falling, Settled, Splash }
+public enum Motion : byte { Falling, Settled, Splash, Puff, Raked }
 
 public struct Particle
 {
@@ -23,19 +23,23 @@ public struct Particle
 /// </summary>
 public sealed class ParticleField
 {
-    public const int Capacity = 3000;
-    public const int MaxSettled = 260;
+    public const int Capacity = 3600;
+    public const int MaxSettled = 700;
     public const int MaxSplashes = 160;
     public const int MaxFalling = Capacity - MaxSettled - MaxSplashes;
     public const float PileColumnWidth = 2f;
+    const float LitterBucket = 14f;
     const float FadeIn = 1.2f, FadeOut = 0.8f, MaxStep = 0.1f;
 
     readonly Particle[] _pool = new Particle[Capacity];
     float[] _pile = [], _pileScratch = [];
+    int[] _litter = [];
     uint _rng;
     float _time, _spawnDebt;
     int _falling, _settled, _splashes;
     Weather _weather;
+    bool _autoMelt = true;
+    float _carried, _sweepTime, _puffDebt;
 
     public ParticleField(uint seed = 0x9E3779B9) => _rng = seed == 0 ? 1 : seed;
 
@@ -52,7 +56,14 @@ public sealed class ParticleField
     /// <summary>Top edge of the taskbar, or the bottom of the screen when there is none.</summary>
     public float Ground { get; private set; }
     public float Scale { get; private set; } = 1;
-    public float MaxPile => 20 * Scale;
+    public float MaxPile => 34 * Scale;
+
+    /// <summary>True while the tractor or the raker is crossing the screen.</summary>
+    public bool Sweeping { get; private set; }
+    public Sweeper Sweeper { get; private set; }
+    /// <summary>Where the plow or rake touches the ground.</summary>
+    public float SweepX { get; private set; }
+    public int SweepFrame => (int)(_sweepTime * 12) % SweeperArt.Frames;
     /// <summary>Current horizontal air speed, px/s.</summary>
     public float WindSpeed { get; private set; }
 
@@ -67,6 +78,7 @@ public sealed class ParticleField
         int columns = (int)MathF.Ceiling(Width / PileColumnWidth) + 1;
         _pile = new float[columns];
         _pileScratch = new float[columns];
+        _litter = new int[(int)(Width / (LitterBucket * Scale)) + 2];
         Clear();
     }
 
@@ -76,6 +88,7 @@ public sealed class ParticleField
         _spawnDebt = 0;
         Array.Clear(_pile);
         HasPile = false;
+        Sweeping = false;
     }
 
     /// <summary>How many particles a density setting means on a screen of this size.</summary>
@@ -88,11 +101,23 @@ public sealed class ParticleField
         return (int)Math.Clamp(n, 1, MaxFalling);
     }
 
-    public void Update(float dt, Scene scene, float intensity)
+    /// <summary>Sends the tractor (snow) or the raker (leaves and petals) across. Ignored while one is already out.</summary>
+    public void StartSweep()
+    {
+        if (Sweeping || _weather is Weather.Rain or Weather.Fireflies) return;
+        Sweeper = _weather == Weather.Snow ? Sweeper.Tractor : Sweeper.Raker;
+        Sweeping = true;
+        SweepX = 0;
+        _carried = _sweepTime = _puffDebt = 0;
+    }
+
+    /// <param name="autoMelt">False leaves piles in place until <see cref="StartSweep"/>.</param>
+    public void Update(float dt, Scene scene, float intensity, bool autoMelt = true)
     {
         if (!(dt > 0) || _pile.Length == 0) return;
         dt = Math.Min(dt, MaxStep); // after a stall, resume smoothly instead of jumping
         _time += dt;
+        _autoMelt = autoMelt;
 
         if (scene.Weather != _weather)
         {
@@ -109,10 +134,13 @@ public sealed class ParticleField
 
         // Fewer wanted than alive: fade the surplus out rather than popping it.
         int active = 0;
+        Array.Clear(_litter);
         for (int i = 0; i < Count; i++)
         {
             ref var p = ref _pool[i];
-            if (p.Motion != Motion.Falling || p.Dying) continue;
+            if (p.Dying) continue;
+            if (p.Motion == Motion.Settled) _litter[Bucket(p.X)]++;
+            if (p.Motion != Motion.Falling) continue;
             if (active < target) active++;
             else p.Dying = true;
         }
@@ -125,6 +153,7 @@ public sealed class ParticleField
         }
         else _spawnDebt = 0;
 
+        if (Sweeping) Sweep(dt, sizeScale);
         for (int i = 0; i < Count;)
         {
             if (Step(ref _pool[i], dt, speed, scene, sizeScale)) i++;
@@ -150,7 +179,22 @@ public sealed class ParticleField
                 p.Alpha = Math.Max(0, 1 - p.Age / p.Life);
                 return p.Age < p.Life;
             case Motion.Settled:
-                if (p.Age > p.Life || !scene.Accumulate) p.Dying = true;
+                if ((_autoMelt && p.Age > p.Life) || !scene.Accumulate) p.Dying = true;
+                else if (Sweeping && p.X <= SweepX) Gather(ref p);
+                return true;
+            case Motion.Puff:
+                p.VY += 520 * Scale * dt;
+                p.X += p.Drift * dt;
+                p.Y += p.VY * dt;
+                p.Alpha = Math.Max(0, 1 - p.Age / p.Life);
+                return p.Age < p.Life;
+            case Motion.Raked:
+                if (!Sweeping) return false;
+                // Ride along in a heap at the rake's teeth, tumbling a little.
+                float heap = Math.Min(30, 5 + _carried * 0.12f) * Scale, lean = p.Drift / (44 * Scale);
+                p.X = SweepX + p.Drift;
+                p.Y = Ground - p.VY * heap * (1 - lean * lean) - p.Size * 0.15f;
+                p.Rotation += p.Spin * 2.5f * dt;
                 return true;
         }
 
@@ -182,13 +226,17 @@ public sealed class ParticleField
         float surface = !lands ? Height + p.Size
             : snow ? Ground - _pile[Column(p.X)]
             : rain ? Ground
-            : Ground - p.Size * 0.18f;
+            : Ground - p.Size * 0.18f - Math.Min(_litter[Bucket(p.X)] * 1.5f, 15) * Scale;
         if (p.Y < surface) return true;
         if (p.Dying) return false;
 
         if (rain) { if (p.X >= 0 && p.X <= Width && _splashes < MaxSplashes && Count < Capacity) AddSplash(p.X, p.Depth, sizeScale); }
         else if (lands && snow) Deposit(p.X, p.Size);
-        else if (lands && _settled < MaxSettled && Count < Capacity) Settle(p, surface);
+        else if (lands && Count < Capacity)
+        {
+            if (_settled >= MaxSettled) RetireOldest();
+            else Settle(p, surface);
+        }
 
         // Recycle the same slot at the top, keeping the population steady.
         Init(ref p, sizeScale);
@@ -291,12 +339,81 @@ public sealed class ParticleField
         s.Alpha = 1;
     }
 
+    int Bucket(float x) => Math.Clamp((int)(x / (LitterBucket * Scale)), 0, _litter.Length - 1);
+
+    /// <summary>When the taskbar is completely full, the oldest leaf quietly makes room.</summary>
+    void RetireOldest()
+    {
+        int oldest = -1;
+        for (int i = 0; i < Count; i++)
+            if (_pool[i].Motion == Motion.Settled && !_pool[i].Dying && (oldest < 0 || _pool[i].Age > _pool[oldest].Age)) oldest = i;
+        if (oldest >= 0) _pool[oldest].Dying = true;
+    }
+
+    void Gather(ref Particle p)
+    {
+        p.Motion = Motion.Raked;
+        p.Drift = Range(-8, 34) * Scale;
+        p.VY = Next();
+        _carried++;
+    }
+
+    void Sweep(float dt, float sizeScale)
+    {
+        bool tractor = Sweeper == Sweeper.Tractor;
+        _sweepTime += dt;
+        // The rake moves in strokes; the tractor just trundles.
+        float speed = tractor ? 210 : 165 * (0.65f + 0.7f * MathF.Abs(MathF.Sin(_sweepTime * 4.2f)));
+        float before = SweepX;
+        SweepX += speed * Scale * dt;
+
+        if (tractor && HasPile)
+        {
+            for (int i = Column(before - 30 * Scale), last = Column(SweepX); i <= last; i++)
+            {
+                if (i * PileColumnWidth >= before) _carried += _pile[i] * PileColumnWidth / (Scale * Scale);
+                _pile[i] = 0;
+            }
+            if (SweepX < Width)
+            {
+                // Snow mounds up ahead of the blade and travels with it.
+                float heap = Math.Min(MaxPile, (6 + MathF.Sqrt(_carried) * 0.28f) * Scale), reach = 40 * Scale;
+                for (int i = Column(SweepX) + 1, last = Column(SweepX + reach); i <= last; i++)
+                {
+                    float along = (i * PileColumnWidth - SweepX) / reach;
+                    _pile[i] = Math.Max(_pile[i], heap * (1 - along * along));
+                }
+                for (_puffDebt += 26 * dt; _puffDebt >= 1; _puffDebt--)
+                    if (_splashes < MaxSplashes && Count < Capacity) AddPuff(sizeScale);
+            }
+        }
+        // Finished once the machine itself has left the screen, taking its heap along.
+        if (SweepX > Width + (SweeperArt.Blade + 4) * SweeperArt.PixelSize * Scale) Sweeping = false;
+    }
+
+    void AddPuff(float sizeScale)
+    {
+        ref var s = ref _pool[Count++];
+        _splashes++;
+        s = default;
+        s.X = SweepX + Range(-4, 14) * Scale;
+        s.Y = Ground - Range(6, 22) * Scale;
+        s.Drift = Range(40, 190) * Scale;
+        s.VY = -Range(70, 210) * Scale;
+        s.Depth = 1;
+        s.Alpha = 1;
+        s.Size = Range(4, 9) * sizeScale;
+        s.Life = Range(0.5f, 0.9f);
+        s.Sprite = Sprite.SnowSoft;
+        s.Motion = Motion.Puff;
+    }
+
     void RemoveAt(int i)
     {
         switch (_pool[i].Motion)
         {
             case Motion.Falling: _falling--; break;
-            case Motion.Settled: _settled--; break;
+            case Motion.Settled or Motion.Raked: _settled--; break;
             default: _splashes--; break;
         }
         _pool[i] = _pool[--Count];
@@ -320,7 +437,7 @@ public sealed class ParticleField
     float DriftLimit(int column)
     {
         float x = column * PileColumnWidth / Scale;
-        return MaxPile * (0.6f + 0.22f * MathF.Sin(x * 0.021f) + 0.12f * MathF.Sin(x * 0.053f + 1.7f) + 0.06f * MathF.Sin(x * 0.117f + 4));
+        return (_autoMelt ? 20 : MaxPile / Scale) * Scale * (0.6f + 0.22f * MathF.Sin(x * 0.021f) + 0.12f * MathF.Sin(x * 0.053f + 1.7f) + 0.06f * MathF.Sin(x * 0.117f + 4));
     }
 
     void UpdatePile(float dt, Scene scene)
@@ -328,7 +445,9 @@ public sealed class ParticleField
         if (!HasPile) return;
         bool growing = _weather == Weather.Snow && scene.Accumulate;
         // Deep snow melts faster, so steady snowfall finds a natural balance.
-        float constant = (growing ? 0.05f : 1.5f) * Scale * dt, share = (growing ? 0.012f : 0.35f) * dt;
+        float constant = growing ? (_autoMelt ? 0.05f : 0) : 1.5f, share = growing ? (_autoMelt ? 0.012f : 0) : 0.35f;
+        constant *= Scale * dt;
+        share *= dt;
         float mix = Math.Min(0.25f, 1.2f * dt), deepest = 0;
         int last = _pile.Length - 1;
         for (int i = 0; i <= last; i++)

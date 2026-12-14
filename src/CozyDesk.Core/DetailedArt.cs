@@ -1,0 +1,251 @@
+namespace CozyDesk.Core;
+
+/// <summary>
+/// The companions redrawn with far more pixels, for when they are shown large. Coordinates use the same
+/// 20 by 22 space as <see cref="CompanionArt"/>, so size and position match the small versions.
+/// </summary>
+public static class DetailedArt
+{
+    const uint Ink = 0xFF33262B;
+    static readonly Tones Fur = new(0xFF6C7285, 0xFF8E95A6, 0xFFA6ADBC, 0xFFC0C6D2);
+    static readonly Tones Stripe = new(0xFF515769, 0xFF636A7D, 0xFF737A8D, 0xFF848B9D);
+    static readonly Tones Cream = new(0xFFD9C9BD, 0xFFF3E8DC, 0xFFFFF9F0, 0xFFFFFFFF);
+    static readonly Tones Pink = new(0xFFC97F8C, 0xFFE59BA6, 0xFFF4B7BE, 0xFFFBD0D4);
+    static readonly Tones Orange = new(0xFFB9552A, 0xFFDF7836, 0xFFF0944A, 0xFFFBB470);
+    static readonly Tones Brown = new(0xFF3A2528, 0xFF4E3231, 0xFF64423C, 0xFF7B544A);
+    static readonly Tones China = new(0xFFC2AE98, 0xFFE4D5BF, 0xFFF6ECDB, 0xFFFFFDF6);
+    static readonly Tones Coffee = new(0xFF4A2A1E, 0xFF6B3F2A, 0xFF845236, 0xFF9C6745);
+
+    /// <param name="time">Animation clock in <see cref="CompanionArt.TicksPerSecond"/> units; may be fractional.</param>
+    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt)
+    {
+        Span<byte> parts = stackalloc byte[width * height];
+        parts.Clear();
+        pixels[..(width * height)].Clear();
+        var p = new PixelPainter(pixels, parts, width, height, width / (float)CompanionArt.Width);
+
+        float since = time - pettedAt;
+        bool petted = since is >= 0 and < 10, rain = weather == Weather.Rain;
+        bool playful = weather is Weather.Snow or Weather.Sakura or Weather.Autumn;
+        float breath = MathF.Sin(time * 0.6f);
+        bool blink = time % 27 < 1;
+
+        switch (kind)
+        {
+            case CompanionKind.Cat when rain && !petted:
+                CatAsleep(p, breath, time);
+                break;
+            case CompanionKind.Cat:
+                float play = time % 60 - 40;
+                bool swat = playful && play is >= 0 and < 14;
+                CatSitting(p, breath, time, swat ? play : -1, blink || petted);
+                if (swat) Drifter(p, weather, play);
+                break;
+            case CompanionKind.Fox:
+                bool awake = !rain && (petted || (playful && time % 80 < 18));
+                Fox(p, breath, time, awake, blink);
+                break;
+            default:
+                Mug(p, time, blink || petted, weather is Weather.Rain or Weather.Snow);
+                break;
+        }
+        if (petted) Heart(p, 13.5f + MathF.Sin(since * 0.9f) * 0.5f, 5.5f - since * 0.35f);
+    }
+
+    static void CatSitting(PixelPainter p, float breath, float time, float swat, bool eyesShut)
+    {
+        const byte tail = 1, body = 2, haunch = 3, leg = 4, ear = 5, head = 6;
+        float sway = MathF.Sin(time * 0.35f), b = breath * 0.12f;
+
+        p.Curve(tail, Fur, 14.2f, 20, 19.6f, 20.6f, 17.6f + sway * 0.7f, 12.6f, 1.15f, 0.95f);
+        p.Curve(0, Stripe, 18.2f, 16.4f, 18.1f, 15, 17.6f + sway * 0.7f, 12.4f, 0.5f, 1.1f, tail);
+        p.Curve(body, Fur, 8, 14.5f - b, 10.6f, 14.8f, 11.4f, 18.6f, 3.7f, 2.9f);
+        for (int i = 0; i < 3; i++)
+            p.Curve(0, Stripe, 10.4f + i * 1.15f, 11 + i * 0.95f, 11 + i, 13 + i * 0.8f, 10.2f + i, 14.2f + i * 0.8f, 0.42f, 0.12f, body);
+        p.Ellipse(0, Cream, 7, 15.7f - b, 2.2f, 3.1f, 0.1f, body);
+        p.Ellipse(haunch, Fur, 12.5f, 18.4f, 3.1f, 2.9f);
+        p.Ellipse(haunch, Cream, 10.9f, 20.6f, 2, 0.75f);
+
+        p.Curve(leg, Fur, 8.6f, 16.5f, 8.7f, 18.5f, 8.6f, 20.4f, 1.15f, 0.95f);
+        p.Ellipse(leg, Cream, 8.3f, 20.6f, 1.35f, 0.75f);
+        if (swat >= 0)
+        {
+            float lift = 0.5f + 0.5f * MathF.Sin(swat * 1.6f);
+            p.Curve(leg, Fur, 6, 16, 2.6f, 16.6f, 1.9f, 12.4f - lift * 2.6f, 1.15f, 0.95f);
+            p.Ellipse(leg, Cream, 1.9f, 11.9f - lift * 2.6f, 1.1f, 1);
+        }
+        else
+        {
+            p.Curve(leg, Fur, 5.9f, 16.5f, 5.8f, 18.5f, 5.8f, 20.4f, 1.15f, 0.95f);
+            p.Ellipse(leg, Cream, 5.5f, 20.6f, 1.35f, 0.75f);
+        }
+
+        float y = -b * 1.5f, twitch = time % 34 < 2 ? 0.5f : 0;
+        p.Triangle(ear, Fur, 2.7f, 10 + y, 3 - twitch, 5.5f + y, 6.4f, 7.6f + y);
+        p.Triangle(ear, Fur, 7.6f, 7.6f + y, 11, 5.5f + y, 11.3f, 10 + y);
+        p.Triangle(0, Pink, 3.5f, 9 + y, 3.6f - twitch, 6.8f + y, 5.5f, 8 + y, ear);
+        p.Triangle(0, Pink, 8.5f, 8 + y, 10.4f, 6.8f + y, 10.5f, 9 + y, ear);
+        p.Ellipse(head, Fur, 7, 10.7f + y, 4.7f, 3.75f);
+        p.Curve(0, Stripe, 7, 6.8f + y, 7, 7.6f + y, 7, 8.7f + y, 0.4f, 0.15f, head);
+        p.Curve(0, Stripe, 5.6f, 7 + y, 5.7f, 7.7f + y, 5.9f, 8.4f + y, 0.35f, 0.12f, head);
+        p.Curve(0, Stripe, 8.4f, 7 + y, 8.3f, 7.7f + y, 8.1f, 8.4f + y, 0.35f, 0.12f, head);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            p.Line(0, Stripe, 7 + s * 4.7f, 10.9f + y, 7 + s * 3.7f, 11 + y, 0.2f, head);
+            p.Ellipse(0, Cream, 7 + s * 1.05f, 12.5f + y, 1.6f, 1.3f, 0, head);
+        }
+        p.Ellipse(0, Cream, 7, 13.5f + y, 1.5f, 0.9f, 0, head);
+        Eyes(p, head, 7, 10.6f + y, 2.15f, 0.85f, 0xFFB9CF6A, eyesShut);
+        Muzzle(p, head, 7, 12 + y);
+
+        p.SeparateParts();
+        p.Outline(Ink);
+        for (int s = -1; s <= 1; s += 2)
+            for (int i = 0; i < 2; i++)
+                p.Line(255, 0xFFF3E8DC, 7 + s * 3, 12.3f + i * 0.7f + y, 7 + s * 5.9f, 11.9f + i * 1.2f + y, 0);
+    }
+
+    static void CatAsleep(PixelPainter p, float breath, float time)
+    {
+        const byte body = 1, tail = 2, ear = 3, head = 4;
+        float b = breath * 0.22f;
+        p.Ellipse(body, Fur, 10.8f, 17.2f - b / 2, 7.6f, 4.1f + b / 2);
+        for (int i = 0; i < 4; i++)
+            p.Curve(0, Stripe, 9 + i * 1.9f, 12.8f - b, 9.7f + i * 1.9f, 14.4f, 9.4f + i * 2, 16, 0.5f, 0.15f, body);
+        p.Curve(tail, Fur, 17.4f, 17, 18.3f, 21.4f, 9.6f, 20.3f, 1.35f, 1.1f);
+        p.Curve(0, Stripe, 12.6f, 19, 12.4f, 20.3f, 12.4f, 21.6f, 0.4f, 0.4f, tail);
+        p.Curve(0, Stripe, 15.2f, 18.6f, 15.1f, 20, 15.4f, 21.4f, 0.4f, 0.4f, tail);
+        p.Triangle(ear, Fur, 1.9f, 16.6f, 2.2f, 12.9f, 5, 14.8f);
+        p.Triangle(ear, Fur, 5.4f, 14.6f, 8.6f, 13.2f, 8.4f, 17);
+        p.Triangle(0, Pink, 2.6f, 15.8f, 2.8f, 14.1f, 4.3f, 15.1f, ear);
+        p.Triangle(0, Pink, 6.3f, 15, 8, 14.2f, 7.8f, 16.2f, ear);
+        p.Ellipse(head, Fur, 5.2f, 17.9f, 4, 3.2f);
+        p.Curve(0, Stripe, 5.2f, 14.6f, 5.2f, 15.4f, 5.2f, 16.2f, 0.38f, 0.12f, head);
+        p.Curve(0, Stripe, 4, 14.8f, 4.1f, 15.4f, 4.3f, 16, 0.32f, 0.12f, head);
+        p.Curve(0, Stripe, 6.4f, 14.8f, 6.3f, 15.4f, 6.1f, 16, 0.32f, 0.12f, head);
+        for (int s = -1; s <= 1; s += 2) p.Ellipse(0, Cream, 5.2f + s * 0.9f, 19.5f, 1.4f, 1.1f, 0, head);
+        Eyes(p, head, 5.2f, 17.9f, 1.9f, 0.75f, 0, true);
+        Muzzle(p, head, 5.2f, 19.1f);
+        p.SeparateParts();
+        p.Outline(Ink);
+        Snore(p, 8.5f, time);
+    }
+
+    static void Fox(PixelPainter p, float breath, float time, bool awake, bool blink)
+    {
+        const byte body = 1, tail = 2, ear = 3, head = 4;
+        float b = breath * 0.22f, up = awake ? -1.1f : 0, twitch = awake && time % 9 < 2 ? 0.4f : 0;
+        p.Ellipse(body, Orange, 11, 17 - b / 2, 7.2f, 4.2f + b / 2);
+        p.Ellipse(0, Cream, 7, 20.2f, 3.2f, 1.8f, 0, body);
+
+        // The big brush of a tail sweeps round the front and ends in white.
+        p.Curve(tail, Orange, 17, 15.6f, 20, 21.4f, 9.2f, 19.8f, 1.7f, 1.65f);
+        p.Curve(0, Cream, 10.8f, 19.9f, 9.6f, 19.8f, 8, 19.8f, 2, 1.5f, tail);
+        for (int i = 0; i < 4; i++)
+            p.Line(0, 0xFFC9642F, 12.6f + i * 1.3f, 19.4f + (i & 1) * 0.6f, 14 + i * 1.2f, 19.8f + (i & 1) * 0.5f, 0.12f, tail);
+
+        p.Triangle(ear, Orange, 1, 16.4f + up, 0.9f - twitch, 11.6f + up, 4.4f, 14.4f + up);
+        p.Triangle(ear, Orange, 5, 14.2f + up, 8.3f + twitch, 11.8f + up, 8.4f, 16.6f + up);
+        p.Triangle(0, Brown, 0.4f - twitch, 13.2f + up, 0.9f - twitch, 11.2f + up, 2.5f, 13 + up, ear);
+        p.Triangle(0, Brown, 6.8f, 13 + up, 8.4f + twitch, 11.4f + up, 8.8f, 13.4f + up, ear);
+        p.Triangle(0, Cream, 1.8f, 15.6f + up, 1.8f, 13.9f + up, 3.4f, 15 + up, ear);
+        p.Triangle(0, Cream, 6, 15 + up, 7.6f, 13.9f + up, 7.5f, 15.8f + up, ear);
+        p.Ellipse(head, Orange, 4.7f, 17.2f + up, 4, 3.1f);
+        p.Ellipse(head, Orange, 4.6f, 19.2f + up, 2.2f, 1.8f);
+        for (int s = -1; s <= 1; s += 2) p.Ellipse(0, Cream, 4.6f + s * 2.4f, 19.2f + up, 1.9f, 1.75f, s * 0.5f, head);
+        p.Ellipse(0, Cream, 4.6f, 20.2f + up, 1.5f, 0.95f, 0, head);
+        Eyes(p, head, 4.7f, 17.3f + up, 1.95f, 0.72f, 0xFFE9B44C, !awake || blink);
+        p.Ellipse(0, Ink, 4.6f, 19.6f + up, 0.62f, 0.45f, 0, head);
+        p.Ellipse(0, 0xFF8D7B80, 4.4f, 19.45f + up, 0.18f, 0.14f, 0, head);
+        p.SeparateParts();
+        p.Outline(Ink);
+        if (!awake) Snore(p, 8, time);
+    }
+
+    static void Mug(PixelPainter p, float time, bool eyesShut, bool cold)
+    {
+        const byte saucer = 1, handle = 2, cup = 3, rim = 4;
+        const uint milk = 0xFFEBD3B4;
+        p.Ellipse(saucer, China, 8, 20.6f, 7.4f, 0.85f);
+        p.Ring(handle, China, 14.2f, 14.6f, 3.2f, 1.75f);
+        p.Box(cup, China, 2.2f, 9.6f, 13.6f, 20.4f, 3, true);
+        p.Box(0, 0xFFD98E73, 2, 17.9f, 14, 18.6f, 0, false, cup);
+        p.Ellipse(rim, China, 7.9f, 9.7f, 5.7f, 1.75f);
+        p.Ellipse(0, Coffee, 7.9f, 9.9f, 4.9f, 1.25f, 0, rim);
+        p.Ellipse(0, milk, 7.3f, 9.8f, 0.95f, 0.42f, 0.3f, rim); // latte-art heart
+        p.Ellipse(0, milk, 8.5f, 9.8f, 0.95f, 0.42f, -0.3f, rim);
+        p.Ellipse(0, milk, 7.9f, 10.25f, 0.6f, 0.4f, 0, rim);
+        Eyes(p, cup, 7.9f, 14.2f, 2.1f, 0.72f, 0xFF5B3A33, eyesShut);
+        for (int s = -1; s <= 1; s += 2) p.Ellipse(0, 0xFFF2A9A4, 7.9f + s * 3.5f, 15.7f, 0.95f, 0.55f, 0, cup);
+        p.Curve(0, Ink, 7.1f, 15.6f, 7.9f, 16.6f, 8.7f, 15.6f, 0.12f, 0.12f, cup);
+        p.SeparateParts();
+        p.Outline(0xFF4A2C2A);
+
+        int plumes = cold ? 3 : 2;
+        for (int i = 0; i < plumes; i++)
+            for (int k = 0; k < 9; k++)
+            {
+                if ((k + i) % 3 == 2) continue;
+                float rise = (time * 0.16f + i * 1.7f + k) % 9, x = 7.9f + (i - (plumes - 1) / 2f) * 3 + MathF.Sin(rise * 0.9f + i * 2) * 0.7f;
+                p.Mist(x, 8 - rise * 0.85f, 0.62f - rise * 0.035f, (uint)(175 - rise * 15));
+            }
+    }
+
+    static void Eyes(PixelPainter p, byte on, float cx, float cy, float apart, float size, uint iris, bool shut)
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float x = cx + s * apart;
+            if (shut)
+            {
+                p.Curve(0, Ink, x - size, cy, x, cy + size * 1.1f, x + size, cy, 0.13f, 0.13f, on);
+                continue;
+            }
+            p.Ellipse(0, Ink, x, cy, size, size * 1.2f, 0, on);
+            p.Ellipse(0, iris, x, cy + size * 0.25f, size * 0.72f, size * 0.85f, 0, on);
+            p.Ellipse(0, Ink, x, cy + size * 0.1f, size * 0.42f, size * 0.85f, 0, on);
+            p.Ellipse(0, 0xFFFFFFFF, x - size * 0.3f, cy - size * 0.45f, size * 0.3f, size * 0.3f, 0, on);
+        }
+    }
+
+    static void Muzzle(PixelPainter p, byte on, float x, float y)
+    {
+        p.Triangle(0, Pink, x - 0.65f, y - 0.35f, x + 0.65f, y - 0.35f, x, y + 0.45f, on);
+        p.Curve(0, Ink, x, y + 0.4f, x - 0.1f, y + 1.2f, x - 0.95f, y + 0.95f, 0.09f, 0.09f, on);
+        p.Curve(0, Ink, x, y + 0.4f, x + 0.1f, y + 1.2f, x + 0.95f, y + 0.95f, 0.09f, 0.09f, on);
+    }
+
+    static void Snore(PixelPainter p, float x, float time)
+    {
+        const uint ink = 0xFFB9C7E8;
+        for (int i = 0; i < 2; i++)
+        {
+            float t = (time * 0.12f + i * 1.5f) % 3, s = (0.5f + t * 0.3f) * 1.6f, left = x + t * 1.2f, top = 11 - t * 2.6f;
+            if (t > 2.7f) continue;
+            p.Line(255, ink, left, top, left + s, top, 0.16f);
+            p.Line(255, ink, left + s, top, left, top + s, 0.16f);
+            p.Line(255, ink, left, top + s, left + s, top + s, 0.16f);
+        }
+    }
+
+    static void Drifter(PixelPainter p, Weather weather, float step)
+    {
+        float x = 2.4f + MathF.Sin(step * 0.8f) * 0.9f, y = 1.4f + step * 0.42f;
+        if (weather == Weather.Snow)
+            for (int i = 0; i < 3; i++)
+            {
+                var (sin, cos) = MathF.SinCos(i * MathF.PI / 3 + step * 0.1f);
+                p.Line(255, 0xFFFFFFFF, x - cos * 1.2f, y - sin * 1.2f, x + cos * 1.2f, y + sin * 1.2f, 0.16f);
+            }
+        else
+            p.Ellipse(255, weather == Weather.Sakura ? Pink : new Tones(0xFFB5501F, 0xFFD9772B, 0xFFEE9A3E, 0xFFF8BC5E), x, y, 1.3f, 0.75f, step * 0.4f);
+    }
+
+    static void Heart(PixelPainter p, float x, float y)
+    {
+        Tones red = new(0xFFC23B55, 0xFFE8546A, 0xFFF57C8D, 0xFFFFB3BD);
+        p.Ellipse(255, red, x - 0.85f, y, 1.05f, 1);
+        p.Ellipse(255, red, x + 0.85f, y, 1.05f, 1);
+        p.Triangle(255, red, x - 1.75f, y + 0.45f, x + 1.75f, y + 0.45f, x, y + 2.4f);
+    }
+}

@@ -15,11 +15,12 @@ sealed unsafe class CompanionWindow : IDisposable
     static CompanionWindow? s_instance;
 
     readonly nint _hwnd;
-    readonly uint[] _art = new uint[CompanionArt.Width * CompanionArt.Height];
-    readonly uint[] _drawn = new uint[CompanionArt.Width * CompanionArt.Height];
+    uint[] _art = [], _drawn = [];
     nint _dc, _bitmap, _oldBitmap;
     uint* _bits;
-    int _pixel, _tick, _pettedAt = -1000;
+    int _pixel, _columns, _rows;
+    float _clock, _pettedAt = -1000;
+    bool _detailed;
     RectI _monitor;
     int _ground, _x, _y, _dragOffset, _dragStart;
     bool _pressed, _dragging, _dirty = true;
@@ -37,16 +38,24 @@ sealed unsafe class CompanionWindow : IDisposable
             ClassNameText, "CozyDesk companion", WS_POPUP, 0, 0, 1, 1, 0, 0, GetModuleHandleW(0), 0);
     }
 
-    int PixelWidth => CompanionArt.Width * _pixel;
-    int PixelHeight => CompanionArt.Height * _pixel;
+    int PixelWidth => _columns * _pixel;
+    int PixelHeight => _rows * _pixel;
 
-    public void Place(RectI monitor, int ground, float scale, double position)
+    /// <summary>Detailed art has enough pixels to show smoother movement.</summary>
+    public int StepsPerSecond => _detailed ? CompanionArt.TicksPerSecond * 2 : CompanionArt.TicksPerSecond;
+
+    public void Place(RectI monitor, int ground, float scale, Companion options)
     {
-        int pixel = Math.Max(2, (int)MathF.Round(3 * scale));
-        if (pixel != _pixel) Resize(pixel);
+        // Detailed art keeps the size of each pixel and adds more of them; otherwise the pixels themselves grow.
+        float size = (float)options.Size;
+        bool detailed = options.Detailed && size >= CompanionArt.DetailedFrom;
+        int pixel = Math.Max(2, (int)MathF.Round(3 * scale * (detailed ? 1 : size)));
+        int columns = detailed ? (int)MathF.Round(CompanionArt.Width * size) : CompanionArt.Width;
+        int rows = detailed ? (int)MathF.Round(CompanionArt.Height * size) : CompanionArt.Height;
+        if (pixel != _pixel || columns != _columns || detailed != _detailed) Resize(pixel, columns, rows, detailed);
         (_monitor, _ground) = (monitor, ground);
         if (_dragging) return;
-        MoveTo(monitor.Left + (int)(position * Math.Max(1, monitor.Width - PixelWidth)));
+        MoveTo(monitor.Left + (int)(options.Position * Math.Max(1, monitor.Width - PixelWidth)));
     }
 
     void MoveTo(int x)
@@ -78,14 +87,16 @@ sealed unsafe class CompanionWindow : IDisposable
     /// <summary>Advances one animation step, touching the screen only if something changed.</summary>
     public void Tick(CompanionKind kind, Weather weather)
     {
-        _tick++;
-        CompanionArt.Compose(_art, kind, weather, _tick, _pettedAt);
+        if (_dc == 0) return;
+        _clock += CompanionArt.TicksPerSecond / (float)StepsPerSecond;
+        if (_detailed) DetailedArt.Compose(_art, _columns, _rows, kind, weather, _clock, _pettedAt);
+        else CompanionArt.Compose(_art, kind, weather, (int)_clock, (int)_pettedAt);
         if (!_art.AsSpan().SequenceEqual(_drawn))
         {
             _art.CopyTo(_drawn, 0);
             for (int y = 0; y < PixelHeight; y++)
                 for (int x = 0; x < PixelWidth; x++)
-                    _bits[y * PixelWidth + x] = _art[y / _pixel * CompanionArt.Width + x / _pixel];
+                    _bits[y * PixelWidth + x] = _art[y / _pixel * _columns + x / _pixel];
             _dirty = true;
         }
         Present();
@@ -101,17 +112,18 @@ sealed unsafe class CompanionWindow : IDisposable
         UpdateLayeredWindow(_hwnd, 0, &position, &size, _dc, &origin, 0, &blend, 2 /* ULW_ALPHA */);
     }
 
-    void Resize(int pixel)
+    void Resize(int pixel, int columns, int rows, bool detailed)
     {
         FreeBitmap();
-        _pixel = pixel;
+        (_pixel, _columns, _rows, _detailed) = (pixel, columns, rows, detailed);
+        _art = new uint[columns * rows];
+        _drawn = new uint[columns * rows];
         BITMAPINFOHEADER header = new() { Size = (uint)sizeof(BITMAPINFOHEADER), Width = PixelWidth, Height = -PixelHeight, Planes = 1, BitCount = 32 };
         void* bits;
         _dc = CreateCompatibleDC(0);
         _bitmap = CreateDIBSection(_dc, &header, 0, &bits, 0, 0);
         _bits = (uint*)bits;
         _oldBitmap = SelectObject(_dc, _bitmap);
-        Array.Clear(_drawn);
         _y = int.MinValue;
     }
 
@@ -147,7 +159,7 @@ sealed unsafe class CompanionWindow : IDisposable
                 _pressed = _dragging = false;
                 ReleaseCapture();
                 if (dragged) Moved?.Invoke((_x - _monitor.Left) / (double)Math.Max(1, _monitor.Width - PixelWidth));
-                else if (message == WM_LBUTTONUP) _pettedAt = _tick + 1;
+                else if (message == WM_LBUTTONUP) _pettedAt = _clock + 1;
                 return true;
             case WM_RBUTTONUP:
                 HideRequested?.Invoke();

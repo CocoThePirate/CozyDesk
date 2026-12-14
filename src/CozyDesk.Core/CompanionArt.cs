@@ -4,6 +4,8 @@ namespace CozyDesk.Core;
 public static class CompanionArt
 {
     public const int Width = 20, Height = 22;
+    /// <summary>Size from which <see cref="DetailedArt"/> has enough pixels to look better than this.</summary>
+    public const float DetailedFrom = 1.5f;
     const int BodyHeight = 16, BodyTop = Height - BodyHeight;
     const int HeartTicks = 10;
 
