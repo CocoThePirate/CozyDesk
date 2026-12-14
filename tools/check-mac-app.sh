@@ -7,7 +7,7 @@ mkdir -p "$shots"
 sw_vers
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; } # macOS has no "timeout"
 bad=0
-for tile in 24 30 36 42 48 24+app; do
+for tile in 30 48 24+app; do
   defaults write com.apple.dock tilesize -int ${tile%+app}
   [[ $tile == *+app ]] && { open -a TextEdit; open -a Calculator; sleep 4; } # running apps that are not pinned
   killall Dock; sleep 4

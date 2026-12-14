@@ -33,7 +33,7 @@ static unsafe class Program
     static (PetLook, IdleAct, int) _drawn;
 
     static readonly Stopwatch Time = Stopwatch.StartNew();
-    static double _last, _looked = -10, _banked = -10, _worst, _cpuFrom, _measuredFrom;
+    static double _last, _looked = -10, _banked = -10, _worst, _drawing, _cpuFrom, _measuredFrom;
     static int _frames, _reportAfter;
 
     static void Main(string[] args)
@@ -202,7 +202,7 @@ static unsafe class Program
             macOS: {Read(Send(Send(Class("NSProcessInfo"), Sel("processInfo")), Sel("operatingSystemVersionString")))}
             Screen: {_screen.W} x {_screen.H} at {_density}x, {Send(Send(Class("NSScreen"), Sel("screens")), Sel("count"))} connected
             Dock: {(_dock.AtBottom ? $"bottom, {_dock.Height:0} high, guessed {_dock.Left:0} to {_dock.Right:0} ({_dock.Right - _dock.Left:0} wide)" : "hidden or at the side")}, icon size {_dock.Tile:0}, {_dock.Icons} icons, adjusted by {_nudge:0}
-            Speed: {_frames / seconds:0.0} of {FramesPerSecond} frames a second, slowest gap {_worst * 1000:0} ms
+            Speed: {_frames / seconds:0.0} of {FramesPerSecond} frames a second, slowest gap {_worst * 1000:0} ms, {_drawing / Math.Max(1, _frames) * 1000:0.0} ms of drawing each
             Cost: {cpu:0.0}% of one core, {me.WorkingSet64 / 1048576} MB
             Snow: {Field.FallingCount} flakes
             Cat: at {x:0}, {y:0} of {_screen.W:0}, {_screen.H:0}
@@ -237,10 +237,13 @@ static unsafe class Program
         _free = free;
         _dock = Dock.Find(_screen, _free, _nudge);
         Field.SetBounds((float)_screen.W, (float)_screen.H, (float)_screen.H, 1);
-        Field.SetLedges(_dock.AtBottom ? [new Ledge(1, _dock.Left + 8, _dock.Right - 8, DockTop)] : []);
+        Field.SetLedges(_dock.AtBottom ? [new Ledge(1, _dock.Left + Corner, _dock.Right - Corner, DockTop)] : []);
     }
 
     static float DockTop => (float)_screen.H - _dock.Height;
+
+    /// <summary>The Dock's ends are rounded, so nothing rests on the last few points.</summary>
+    const float Corner = 12;
 
     // The cat's world is the top of the Dock, or the bottom of the screen when there is no Dock to walk on.
     static Stage CatStage() => new()
@@ -262,6 +265,7 @@ static unsafe class Program
         // Nothing to do while the screen is off, or something full-screen is in front.
         bool seen = !_paused && CGDisplayIsAsleep(CGMainDisplayID()) == 0 && (Send(_window, Sel("occlusionState")) & 2) != 0;
         if (seen) Draw(now, dt);
+        _drawing += Time.Elapsed.TotalSeconds - now;
         if (!seen || now < 3) StartMeasuring(now);
         else { _frames++; _worst = Math.Max(_worst, dt); }
         if (_reportAfter > 0 && now > _reportAfter)
@@ -277,7 +281,7 @@ static unsafe class Program
     {
         if (now - _measuredFrom < 0.5) return; // asking costs more than the answer is worth
         using var me = Process.GetCurrentProcess();
-        (_measuredFrom, _frames, _worst, _cpuFrom) = (now, 0, 0, me.TotalProcessorTime.TotalSeconds);
+        (_measuredFrom, _frames, _worst, _drawing, _cpuFrom) = (now, 0, 0, 0, me.TotalProcessorTime.TotalSeconds);
     }
 
     static void Draw(double now, float dt)
@@ -332,7 +336,15 @@ static unsafe class Program
             }
         Bank(_ground, Field.HasPile, 0);
         bool any = Field.Ledges.Length > 0 && Field.HasLedgeSnow;
-        if (any) Field.LedgePile(0).CopyTo(_depths);
+        if (any)
+        {
+            Field.LedgePile(0).CopyTo(_depths);
+            for (int c = 0; c < columns; c++)
+            {
+                float x = c * ParticleField.PileColumnWidth;
+                _depths[c] *= Math.Clamp((Math.Min(x - _dock.Left, _dock.Right - x) - Corner) / 20, 0, 1); // thinning out towards the ends
+            }
+        }
         Bank(_dockSnow, any, _dock.Height);
 
         void Bank(nint layer, bool any, double bottom)

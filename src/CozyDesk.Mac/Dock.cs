@@ -39,12 +39,14 @@ static class Dock
 
         float height = (float)(free.Y - frame.Y);
         if (height < 12) return new(false, 0, (float)frame.W, 0, tile, icons); // hidden, or at the side
-        float width = (float)Width(tile, icons, lines, frame.W) + nudge * 2, left = ((float)frame.W - width) / 2;
-        return new(true, Math.Max(0, left), Math.Min((float)frame.W, left + width), height, tile, icons);
+        // A crowded Dock shrinks its icons to fit, which shows in its height: that is the icons plus a fixed margin.
+        double shown = Math.Min(tile, height - (OperatingSystem.IsMacOSVersionAtLeast(26) ? 20.7 : 17.7));
+        float width = (float)Width(shown, icons, lines) + nudge * 2, left = ((float)frame.W - width) / 2;
+        return new(true, Math.Max(0, left), Math.Min((float)frame.W, left + width), height - 1, tile, icons);
     }
 
-    public static double Width(double tile, int icons, int lines, double screen) =>
-        Math.Min(screen - 8, icons * tile * 1.12 + lines * tile * 0.3 + tile * 0.25);
+    /// <summary>Measured on macOS 15 and 26, at icon sizes from 24 to 48 and with one and two dividing lines.</summary>
+    static double Width(double tile, int icons, int lines) => icons * (tile + 2) + lines * 12 + 12;
 
     static double Number(nint app, string key, double otherwise)
     {
