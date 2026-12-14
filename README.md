@@ -1,10 +1,18 @@
 # CozyDesk
 
-Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows desktop while you keep working. Clicks pass straight through, a small pixel-art friend naps on your taskbar, and the whole thing uses about 28 MB of memory.
+Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows desktop while you keep working. Clicks pass straight through, a small pixel-art friend naps on your taskbar, and the whole thing uses about 30 MB of memory.
 
-![Snow, sakura, autumn and rain](docs/weather.png)
+![CozyDesk switching from snow to cherry blossoms while a pixel-art cat sits on the taskbar](docs/demo.gif)
+
+### [⬇ Download for Windows 10/11 (.msi installer)](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-Setup.msi)
+
+Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-portable.zip), which needs no installation. Free and open source, 64-bit only.
+
+> **Seeing "Windows protected your PC"?** CozyDesk is not code-signed, so Windows SmartScreen may warn you the first time. Click **More info**, then **Run anyway**. All of the source code is in this repository, and you can [build it yourself](#build).
 
 ## Features
+
+![Snow, sakura, autumn and rain](docs/weather.png)
 
 - **Five kinds of weather**: snow, sakura petals, maple and oak leaves, rain with splash ripples, and fireflies. All of the art is drawn in code and stays crisp at any DPI.
 - **Never in the way**: the overlay is click-through and stays out of Alt+Tab and the taskbar.
@@ -22,11 +30,12 @@ Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Win
 
 ## Install
 
-1. Download **`CozyDesk-Setup.msi`** from the [Releases page](https://github.com/CocoThePirate/CozyDesk/releases).
-2. Open it and choose **Install**. It installs for your account only, so there is no administrator prompt.
-3. Find CozyDesk in the Start menu. Closing its window leaves it running in the tray.
+1. Download **[`CozyDesk-Setup.msi`](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-Setup.msi)**.
+2. Open it. If SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**.
+3. Accept the license and choose **Install**. It installs for your account only, so there is no administrator prompt.
+4. Find CozyDesk in the Start menu. Closing its window leaves it running in the tray.
 
-Needs 64-bit Windows 10 or 11. The installer is not code-signed, so SmartScreen may warn you: choose **More info → Run anyway** if you trust the source.
+Needs 64-bit Windows 10 or 11. Older versions are on the [Releases page](https://github.com/CocoThePirate/CozyDesk/releases).
 
 **Update** by running a newer installer. It closes CozyDesk for you and keeps your settings.
 
@@ -36,8 +45,8 @@ Prefer not to install? Use one of these instead:
 
 | File | Size | Needs |
 | --- | --- | --- |
-| `CozyDesk-portable.zip` | 54 MB | Nothing |
-| `CozyDesk.exe` | 2 MB | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
+| [`CozyDesk-portable.zip`](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-portable.zip) | 54 MB | Nothing |
+| [`CozyDesk.exe`](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk.exe) | 2 MB | [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
 
 ## Shortcuts
 
