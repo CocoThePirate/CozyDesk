@@ -37,6 +37,30 @@ public sealed class Ball
 
     public void Clear() => State = BallState.None;
 
+    /// <summary>Thrown hard at the left or right edge, it goes through to a friend's screen instead of bouncing.</summary>
+    public bool Portals { get; set; }
+
+    /// <summary>Set once a ball has gone through an edge, until taken.</summary>
+    public (bool Right, float Height, float Vx, float Vy, BallKind Kind)? Gone { get; private set; }
+
+    public (bool Right, float Height, float Vx, float Vy, BallKind Kind)? TakeGone()
+    {
+        var gone = Gone;
+        Gone = null;
+        return gone;
+    }
+
+    /// <summary>Comes flying in from a side of the screen, thrown on a friend's.</summary>
+    /// <param name="height">0 at the ground to 1 at the top of the screen.</param>
+    /// <param name="vx">Speed across, in pixels a second at a scale of 1, positive to the right.</param>
+    public void Enter(BallKind kind, bool fromRight, float height, float vx, float vy, float width, float ground, float scale)
+    {
+        _scale = scale;
+        float r = Radius * scale;
+        (State, Kind, X, Y) = (BallState.Flying, kind, fromRight ? width - r : r, Math.Clamp(ground * (1 - height), r, ground - r));
+        (_vx, _vy) = (MathF.Abs(vx) * scale * (fromRight ? -1 : 1), vy * scale);
+    }
+
     /// <summary>Returns true once, when it has lain about long enough to fall apart.</summary>
     public bool Update(float dt, float width, float ground, float scale)
     {
@@ -57,6 +81,12 @@ public sealed class Ball
             _vy += Gravity * scale * dt;
             X += _vx * dt;
             Y += _vy * dt;
+            if ((X < r || X > width - r) && Portals && MathF.Abs(_vx) > 400 * scale)
+            {
+                Gone = (X > width / 2, Math.Clamp(1 - Y / Math.Max(1, ground), 0, 1), _vx / scale, _vy / scale, Kind);
+                State = BallState.None;
+                return false;
+            }
             if (X < r || X > width - r)
             {
                 X = Math.Clamp(X, r, width - r);

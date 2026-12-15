@@ -230,6 +230,14 @@ public sealed record FriendLink
     public string Address { get; set; } = "";
     /// <summary>Let companions come and go by themselves.</summary>
     public bool Visits { get; set; } = true;
+    /// <summary>A line for the postcard a visiting pet takes along.</summary>
+    public string Note { get; set; } = "";
+    /// <summary>A little present for the friend.</summary>
+    public Gift Gift { get; set; }
+    /// <summary>Pets sent over stay the night: until called home.</summary>
+    public bool Sleepover { get; set; }
+
+    [JsonIgnore] public Postcard Card => new(Note, Gift);
 
     [JsonIgnore] public bool Active => Enabled && LinkSeal.IsGoodRoom(Room);
 
@@ -237,6 +245,8 @@ public sealed record FriendLink
     {
         Room = (Room ?? "").Trim();
         if (Room.Length > 80) Room = Room[..80];
+        Note = Postcard.Clean(Note);
+        if (!Postcard.IsChoosable(Gift)) Gift = Gift.None;
         Name = LinkSeal.CleanName(Name);
         Address = (Address ?? "").Trim();
         if (Address.Length > 120) Address = "";
