@@ -1,4 +1,4 @@
-# CozyDesk for Mac: preview
+# CozyDesk 2.1 for Mac: preview
 
 This is the full Mac version of CozyDesk before its release, for trying out. It has everything the Windows version has, apart from the few things macOS doesn't allow (listed at the end).
 
@@ -6,8 +6,8 @@ It needs a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or later.
 
 ## Install it
 
-1. Download **[CozyDesk-Mac.dmg](https://github.com/CocoThePirate/CozyDesk/raw/mac/mac-preview/CozyDesk-Mac.dmg)** and open it.
-2. Drag **CozyDesk** onto **Applications**. If you tried the earlier test, quit that one first from its ❄︎ menu and move **CozyDesk Mac Test** from Applications to the Bin.
+1. Download **[CozyDesk-Mac.dmg](https://github.com/CocoThePirate/CozyDesk/raw/multiplayer/mac-preview/CozyDesk-Mac.dmg)** and open it.
+2. Drag **CozyDesk** onto **Applications**, replacing the older preview if you have it. If you tried the very first test, quit that one first from its ❄︎ menu and move **CozyDesk Mac Test** from Applications to the Bin.
 3. Open CozyDesk from Applications. macOS says it can't check it for malicious software, because CozyDesk isn't registered with Apple. Click **Done**.
 4. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to CozyDesk, then confirm with your password or Touch ID. macOS only asks once.
 
@@ -27,6 +27,23 @@ CozyDesk opens its settings the first time. After that it lives in the menu bar 
 | Press ⌃⌥C (Control, Option, C) | Everything fades out, and back in |
 | Extras tab: Ambient sound | Rain, fire and wind, made up as it plays |
 | Put a video in full screen | CozyDesk steps aside until you leave full screen |
+
+## Playing together
+
+This version can play with a friend's CozyDesk 2.1, on Windows or Mac. You need to be on the same Wi-Fi, or both on a VPN such as Tailscale.
+
+1. Both of you open CozyDesk's settings, go to **Extras** and switch on **Cozy window**.
+2. One of you presses **Copy** next to the room code and sends it to the other, who pastes it in. Allow CozyDesk when macOS asks about your local network.
+3. Within a few seconds the card says you're connected.
+
+| Try | What should happen |
+| --- | --- |
+| Write a postcard, pick a gift, then **Send a pet over** | It walks off your Dock and arrives on theirs with your note in a speech bubble |
+| While it's away, look in the corner where it left | **Look over** shows their desk in a window; **Call back** brings your pet home |
+| Switch on **Sleepovers** and send a pet | It stays until you call it back, and comes home with a souvenir |
+| **Snowball fight** | You face off on one of your Docks or taskbars. Drag and let go to throw; three bonks win |
+| Hold Control and Shift, throw hard at the left or right edge | It flies onto your friend's screen for their pets to chase |
+| Leave it snowing for a while | Now and then a pet rolls a snowball and builds a snowman |
 
 ## If something is wrong
 
