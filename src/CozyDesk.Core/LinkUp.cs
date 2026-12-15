@@ -2,15 +2,13 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using CozyDesk.Core;
-
-namespace CozyDesk.Engine;
+namespace CozyDesk.Core;
 
 /// <summary>
 /// Carries a <see cref="LinkBrain"/>'s letters over the local network. There is no server: each side calls out to the
 /// network it is on, plus one address if the user gave one. The socket exists only while the link is switched on.
 /// </summary>
-sealed class LinkUp : IDisposable
+public sealed class LinkUp : IDisposable
 {
     public const int Port = 47624;
 
@@ -105,7 +103,7 @@ sealed class LinkUp : IDisposable
         {
             _socket?.Dispose();
             _socket = null;
-            Trouble = "Couldn't use the network. Windows Firewall may be blocking CozyDesk";
+            Trouble = OperatingSystem.IsMacOS() ? "Couldn't use the network. Check Local Network in Privacy & Security" : "Couldn't use the network. Windows Firewall may be blocking CozyDesk";
             return false;
         }
     }

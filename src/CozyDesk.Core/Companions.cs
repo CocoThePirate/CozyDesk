@@ -1,14 +1,32 @@
-using CozyDesk.Core;
+namespace CozyDesk.Core;
 
-namespace CozyDesk.Engine;
+/// <summary>Where one companion, or a speech bubble, is shown: a small window that reports the mouse. Each system has its own.</summary>
+public interface IPetView : IDisposable
+{
+    Action? Clicked { get; set; }
+    Action? Grabbed { get; set; }
+    Action? Released { get; set; }
+    Action? MenuAsked { get; set; }
+    Action? Hovered { get; set; }
+    /// <summary>How far the mouse has moved since the press.</summary>
+    Action<int, int>? Dragged { get; set; }
+    /// <summary>0 (gone) to 255 (solid), for fading everything out together.</summary>
+    byte Alpha { set; }
+    /// <summary>Leaves the window out of screenshots, recordings and shared screens, where the system allows it.</summary>
+    bool Secret { set; }
+    void Show(bool visible);
+    /// <summary>Puts a picture on the screen with its feet at a point, in the pixels the companions were placed in.</summary>
+    /// <param name="turn">Quarter turns anticlockwise: which edge of the screen the feet are on.</param>
+    void Present(ReadOnlySpan<uint> art, int columns, int rows, int pixel, int feetX, int feetY, bool mirrored, int turn);
+}
 
 /// <summary>Joins the <see cref="Troupe"/>, which decides where everyone is, to a window and a picture for each of them.</summary>
-sealed class Companions : IDisposable
+public sealed class Companions : IDisposable
 {
     /// <summary>What belongs to one companion besides its place in the troupe.</summary>
-    sealed class Seat(uint seed)
+    sealed class Seat(uint seed, IPetView window)
     {
-        public readonly PetWindow Window = new();
+        public readonly IPetView Window = window;
         public readonly IdleActs Acts = new(seed);
         public Pet? Pet;
         public CompanionKind Kind;
@@ -18,7 +36,7 @@ sealed class Companions : IDisposable
         public bool Detailed;
         public float PettedAt = -1000, HoverUntil = -1, TrickAt = float.NaN, TrickFrom;
         public string? Trick;
-        public PetWindow? Bubble;
+        public IPetView? Bubble;
         public Emote Emote;
         public float EmoteAt = -100;
         public float GrabX, GrabY;
@@ -52,11 +70,15 @@ sealed class Companions : IDisposable
     public FocusTimer Focus { get; } = new();
     public double Now { get; set; }
 
-    public Companions()
+    readonly Func<IPetView> _newView;
+
+    /// <param name="newView">Makes a window for a companion or a speech bubble.</param>
+    public Companions(Func<IPetView> newView)
     {
+        _newView = newView;
         for (int i = 0; i < _seats.Length; i++)
         {
-            var seat = _seats[i] = new((uint)(Environment.TickCount + i * 7919) | 1);
+            var seat = _seats[i] = new((uint)(Environment.TickCount + i * 7919) | 1, newView());
             var w = seat.Window;
             w.Clicked = () => { if (seat.Pet is not null) { seat.PettedAt = _clock + 1; seat.HoverUntil = _clock + 12; Say(seat, Emote.Heart); } };
             w.Hovered = () => seat.HoverUntil = _clock + 9;
@@ -105,9 +127,10 @@ sealed class Companions : IDisposable
         _ledgeCount = ledges.Count;
     }
 
-    public void Place(RectI monitor, int ground, float scale, Companion options)
+    /// <param name="sameScreen">The stretch they live on has only grown or shrunk, as the Mac's Dock does: everyone stays put.</param>
+    public void Place(RectI monitor, int ground, float scale, Companion options, bool sameScreen = false)
     {
-        bool elsewhere = monitor != _monitor || scale != _scale;
+        bool elsewhere = scale != _scale || !sameScreen && monitor != _monitor;
         (_monitor, _ground, _scale, _roam, _options) = (monitor, ground - monitor.Top, scale, options.Roam, options);
         (_body, _tall) = (CompanionArt.Width * 3 * scale, CompanionArt.Height * 3 * scale);
 
@@ -203,7 +226,7 @@ sealed class Companions : IDisposable
         }
         if (seat.Bubble is null)
         {
-            seat.Bubble = new();
+            seat.Bubble = _newView();
             (seat.Bubble.Alpha, seat.Bubble.Secret) = (_alpha, _secret);
         }
         seat.Bubble.Show(true);

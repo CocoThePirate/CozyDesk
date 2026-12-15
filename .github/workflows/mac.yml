@@ -34,5 +34,5 @@ jobs:
         with:
           name: mac-${{ matrix.os }}
           path: |
-            dist/mac/*.zip
+            dist/mac/*.dmg
             dist/mac/shots

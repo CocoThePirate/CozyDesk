@@ -45,7 +45,7 @@ sealed unsafe class EngineApp : IDisposable
     readonly nint _hwnd, _timer;
     readonly uint _taskbarCreated;
     readonly TrayIcon _tray;
-    readonly Companions _companions = new();
+    readonly Companions _companions = new(() => new PetWindow());
     readonly Soundscape _soundscape = new();
     readonly Ramp _ramp = new();
     readonly List<Screen> _screens = [];
