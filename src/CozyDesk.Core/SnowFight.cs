@@ -369,7 +369,7 @@ public static class FightPainter
         {
             FightPhase.Countdown => f.Timer < 1 ? "3" : f.Timer < 2 ? "2" : "1",
             FightPhase.Playing when f.Timer < 0.8f => "Go!",
-            FightPhase.Over or FightPhase.Done => f.Winner == 2 ? "A draw!" : (f.Winner == 0 ? names.Left : names.Right) is var w && w == "You" ? "You win!" : $"{w} wins!",
+            FightPhase.Over or FightPhase.Done => f.Winner == 2 ? "A draw!" : (f.Winner == 0 ? names.Left : names.Right) is var who && who == "You" ? "You win!" : $"{who} wins!",
             _ => $"{names.Left}  {f.Fighters[1].Hits} - {f.Fighters[0].Hits}  {names.Right}",
         };
         int tw = PixelFont.Measure(score), sx = left + (int)(f.Width / 2) - tw / 2, sy = Math.Max(1, ground - 48);
