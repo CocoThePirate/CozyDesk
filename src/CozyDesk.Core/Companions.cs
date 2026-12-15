@@ -46,6 +46,8 @@ public sealed class Companions : IDisposable
         public float GrabX, GrabY;
         /// <summary>What the current picture was drawn from, so moving about does not mean drawing again.</summary>
         public (PetLook, IdleAct, int) Drawn;
+        /// <summary>Where it stood last time, for counting how far it has walked.</summary>
+        public float LastX = float.NaN;
     }
 
     readonly Troupe _troupe = new((uint)Environment.TickCount | 1);
@@ -70,6 +72,26 @@ public sealed class Companions : IDisposable
     public Action<string, double>? Moved;
     public Action<string>? MenuAsked;
     public Action? Hooted;
+    /// <summary>One of ours has caught something on its nose.</summary>
+    public Action? Caught;
+    /// <summary>One of ours has walked this many points: its kind or pack, and the distance.</summary>
+    public Action<string, float>? Walked;
+
+    /// <summary>Snow, petals, leaves or rain falling gently enough to try catching.</summary>
+    public bool LightFall { get; set; }
+
+    /// <summary>The day's hats, if holiday accents are on.</summary>
+    public Holiday Holiday
+    {
+        get => _holiday;
+        set
+        {
+            if (_holiday == value) return;
+            _holiday = value;
+            foreach (var seat in _seats) seat.Drawn = default;
+        }
+    }
+    Holiday _holiday;
 
     public FocusTimer Focus { get; } = new();
     public double Now { get; set; }
@@ -148,6 +170,17 @@ public sealed class Companions : IDisposable
                 (seat.Card, seat.CardFrom, seat.CardAt, seat.CardUntil) = (card, from, _clock + 3 * CompanionArt.TicksPerSecond, _clock + 13 * CompanionArt.TicksPerSecond);
                 return;
             }
+    }
+
+    /// <summary>A milestone in a bubble: over the companion of that kind or pack, or the first one here.</summary>
+    public void ShowNote(string? who, Postcard note)
+    {
+        if (note.IsEmpty || !_options.Emotes) return;
+        Seat? chosen = null;
+        foreach (var seat in _seats)
+            if (seat.Pet is { Guest: false, Away: false, Blanket: false } p && (who is null || p.Id == who)) { chosen = seat; break; }
+        if (chosen is null || !chosen.Card.IsEmpty && _clock < chosen.CardUntil) return; // a postcard is more important
+        (chosen.Card, chosen.CardFrom, chosen.CardAt, chosen.CardUntil) = (note, "", _clock, _clock + 7 * CompanionArt.TicksPerSecond);
     }
 
     public void SendGuestHome() => _troupe.SendGuestHome(Stage());
@@ -393,6 +426,13 @@ public sealed class Companions : IDisposable
         foreach (var seat in _seats)
         {
             if (seat.Pet is null) continue;
+            var pet = seat.Pet;
+            if (!pet.Guest && !pet.Away && pet.Moving && !pet.Held && !float.IsNaN(seat.LastX))
+            {
+                float moved = MathF.Abs(pet.X - seat.LastX) / Math.Max(0.5f, _scale);
+                if (moved > 0 && moved < 400) Walked?.Invoke(pet.Id, moved); // a jump of hundreds is being carried or sent home, not walking
+            }
+            seat.LastX = pet.Away ? float.NaN : pet.X;
             seat.Window.Show(_visible && !_hidden && !seat.Pet.Away);
             if (!seat.Pet.Away) Draw(seat, _last);
             else seat.Bubble?.Show(false);
@@ -424,8 +464,13 @@ public sealed class Companions : IDisposable
         bool free = mood.Antics && pet.AtEase && !working && !petted && _troupe.Company == Company.None && (pet.Side == Side.Floor || seat.Kind == CompanionKind.Gecko && seat.Pack is null);
         int minutes = Focus.State != FocusState.Off && _clock < seat.HoverUntil ? Focus.MinutesLeft(Now) : 0;
 
-        seat.Acts.Update(_clock, seat.Kind, mood.Weather, DateTime.Now, !free && !(petted && seat.Acts.Act == IdleAct.Stretch));
+        seat.Acts.Update(_clock, seat.Kind, mood.Weather, DateTime.Now, !free && !(petted && seat.Acts.Act == IdleAct.Stretch), LightFall && seat.Pack is null && !pet.Guest);
         if (seat.Acts.HootNow) Hooted?.Invoke();
+        if (seat.Acts.CaughtNow)
+        {
+            Say(seat, mood.Weather == Weather.Snow ? Emote.Flake : Emote.Heart, 0.3f);
+            Caught?.Invoke();
+        }
         var act = seat.Acts.Act;
 
         var pose = pet.Pose;
@@ -462,6 +507,7 @@ public sealed class Companions : IDisposable
                 seat.Drawn = key;
                 PetPainter.Compose(seat.Art, seat.Scratch, seat.Columns, seat.Rows, seat.Detailed, look);
                 if (act != IdleAct.None && pose != Pose.Walk) seat.Acts.Draw(seat.Art, seat.Scratch, seat.Columns, seat.Rows, seat.Kind, mood.Weather);
+                Holidays.Dress(seat.Art, seat.Columns, seat.Rows, _holiday);
             }
         }
         bool mirrored = seat.Pack is { FacesRight: true } ? !right : right;
@@ -491,6 +537,7 @@ public sealed class Companions : IDisposable
             Prop = working && !ownDesk && pose == Pose.Sit ? Focus.Laptop ? Prop.Laptop : Prop.Book : Prop.None, Minutes = minutes,
             Blanket = pose == Pose.Sleep && seat.Pet!.Blanket,
         }, petted && !_options.Emotes && !pack.Animations.ContainsKey("happy"));
+        Holidays.Dress(seat.Art, seat.Columns, seat.Rows, _holiday);
     }
 
     public void Dispose()

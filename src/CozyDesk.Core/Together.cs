@@ -102,8 +102,9 @@ public sealed class Together(LinkBrain brain)
     /// <summary>A throw by the player here, in art pixels with up positive. Sent across if the fight is on the friend's screen.</summary>
     public bool Throw(float dx, float dy, double now, long clock)
     {
-        if (Role == FightRole.Host) return Fight?.Throw(0, dx, dy) ?? false;
+        if (Role == FightRole.Host) { bool thrown = Fight?.Throw(0, dx, dy) ?? false; if (thrown) _throws++; return thrown; }
         if (Role != FightRole.Guest || Seen is not { Phase: FightPhase.Playing }) return false;
+        _throws++;
         var body = new byte[4];
         BinaryPrimitives.WriteInt16LittleEndian(body, (short)Math.Clamp(dx * 4, short.MinValue, short.MaxValue));
         BinaryPrimitives.WriteInt16LittleEndian(body.AsSpan(2), (short)Math.Clamp(dy * 4, short.MinValue, short.MaxValue));
@@ -208,8 +209,20 @@ public sealed class Together(LinkBrain brain)
         }
     }
 
+    /// <summary>How the last fight ended, once, for the scrapbook: who against, and whether we won.</summary>
+    public (string Friend, bool Won)? TakeResult() { var r = _result; _result = null; return r; }
+    (string, bool)? _result;
+
+    /// <summary>Throws made by the player here since last asked, for the scrapbook.</summary>
+    public int TakeThrows() { int n = _throws; _throws = 0; return n; }
+    int _throws;
+
     void End()
     {
+        // Side 0 is the host's. A white flag counts as a loss for whoever waved it.
+        var f = Role == FightRole.Host ? Fight : Role == FightRole.Guest ? Seen : null;
+        if (f is { Phase: FightPhase.Over or FightPhase.Done } && f.Winner is int winner and (0 or 1))
+            _result = (OpponentName, winner == (Role == FightRole.Host ? 0 : 1));
         if (Role == FightRole.Guest) Watching = 0;
         (Role, Opponent, Fight, Seen) = (FightRole.None, 0, null, null);
     }

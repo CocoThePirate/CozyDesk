@@ -64,6 +64,8 @@ public sealed class ParticleField
     public ParticleField(uint seed = 0x9E3779B9) => _rng = seed == 0 ? 1 : seed;
 
     public int Count { get; private set; }
+    /// <summary>How many have reached the ground or a window since the start, for the scrapbook's counts.</summary>
+    public long Fallen { get; private set; }
     public int FallingCount => _falling;
     public int SettledCount => _settled;
     public ReadOnlySpan<Particle> Particles => _pool.AsSpan(0, Count);
@@ -485,6 +487,7 @@ public sealed class ParticleField
         // Only the nearer ones land on windows; the rest pass in front, or there would be a bare patch underneath.
         if (_ledgeCount > 0 && lands && !p.Dying && p.Depth > 0.5f && LedgeHit(p.X, before, p.Y) is >= 0 and var hit && LandOnLedge(p, hit, sizeScale))
         {
+            Fallen++;
             Recycle(ref p, sizeScale);
             return true;
         }
@@ -503,6 +506,7 @@ public sealed class ParticleField
             else Settle(p, surface, false);
         }
 
+        Fallen++;
         Recycle(ref p, sizeScale);
         return true;
     }

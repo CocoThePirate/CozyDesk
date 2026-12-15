@@ -19,7 +19,17 @@ public sealed class FocusTimer
         (State, _ends) = (FocusState.Working, now + Minutes * 60);
     }
 
-    public void Stop() => State = FocusState.Off;
+    /// <summary>Joins a session already under way, to end when a friend's does.</summary>
+    public void StartUntil(int minutes, double ends)
+    {
+        Minutes = Math.Clamp(minutes, 1, 240);
+        (State, _ends) = (FocusState.Working, ends);
+    }
+
+        public void Stop() => State = FocusState.Off;
+
+    /// <summary>The names of friends focusing along, shown with the time left.</summary>
+    public string With { get; set; } = "";
 
     public double SecondsLeft(double now) => State == FocusState.Off ? 0 : Math.Max(0, _ends - now);
     /// <summary>Whole minutes, rounded up, so it never claims to be over early.</summary>
@@ -39,7 +49,7 @@ public sealed class FocusTimer
 
     public string Describe(double now) => State switch
     {
-        FocusState.Working => $"Focus: {MinutesLeft(now)} min left",
+        FocusState.Working => With.Length > 0 ? $"Focus with {With}: {MinutesLeft(now)} min left" : $"Focus: {MinutesLeft(now)} min left",
         FocusState.Resting => $"Break: {MinutesLeft(now)} min left",
         _ => "",
     };

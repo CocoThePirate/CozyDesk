@@ -59,6 +59,8 @@ sealed unsafe partial class EngineApp : IDisposable
     int _arrivals;
     double _nextNote, _nextCup;
     readonly Visitors _visitors = new((uint)Environment.TickCount | 1);
+    readonly Journal _journal;
+    readonly HolidayDecor _decor = new((uint)Environment.TickCount);
 
     CozyConfig _config;
     /// <summary>What to show: the user's own scene, or the real weather.</summary>
@@ -87,6 +89,7 @@ sealed unsafe partial class EngineApp : IDisposable
         s_instance = this;
         PreferEfficiency();
         _config = _store.Load();
+        _journal = new(_store.Directory);
         _timer = CreateWaitableTimerExW(0, 0, 2 /* HIGH_RESOLUTION */, 0x1F0003);
         if (_timer == 0) _timer = CreateWaitableTimerExW(0, 0, 0, 0x1F0003);
 
@@ -113,7 +116,13 @@ sealed unsafe partial class EngineApp : IDisposable
             _ball.Scoop(s.Field.Scoop(at), at, y - s.Bounds.Top);
             _companions.StopFetch();
         };
-        _strip.LetGo = _ball.Throw;
+        _strip.LetGo = () =>
+        {
+            if (_ball.State == BallState.Held) _journal.Threw();
+            _ball.Throw();
+        };
+        _companions.Caught = _journal.Caught;
+        _companions.Walked = _journal.Walked;
         _companions.MenuAsked = id => _askedAbout = id; // shown from the loop, not from inside the window's own message
 
         _companions.Hooted = _soundscape.Hoot;
@@ -148,6 +157,7 @@ sealed unsafe partial class EngineApp : IDisposable
             MsgWaitForMultipleObjectsEx(1, &timer, 5000, 0x4FF /* QS_ALLINPUT */, 4 /* INPUTAVAILABLE */);
         }
         if (double.IsFinite(_saveAt)) _store.Save(_config);
+        _journal.Flush();
         if (IsWindow(_settings))
         {
             uint id = ProcessOf(_settings);
@@ -211,9 +221,12 @@ sealed unsafe partial class EngineApp : IDisposable
         if (Now < _graphicsRetryAt) return false;
         foreach (var s in _screens)
             if (Active(s) && !(_dry && s.Same && s.Field.IsEmpty && s.Overlay is not null && !s.Scene.FairyLights
-                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None || _snowmen.Count > 0 || Together.Role == FightRole.Host)))) return true;
+                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None || _snowmen.Count > 0 || Together.Role == FightRole.Host || HolidayPictures)))) return true;
         return false;
     }
+
+    /// <summary>Pumpkins or hearts are out today, which need drawing even when the sky is clear.</summary>
+    bool HolidayPictures => _config.Companion.Holidays && _config.Companion.Visible && Holidays.On(DateTime.Now) is Holiday.Halloween or Holiday.Valentine;
 
     void Frame(double now)
     {
@@ -308,6 +321,18 @@ sealed unsafe partial class EngineApp : IDisposable
         _companions.StopFetch();
     }
 
+    // ---------------------------------------------------------------- the scrapbook, catching flakes and holidays
+
+    /// <summary>Once a second: counts what fell, decides whether there is something to catch, and puts on the day's hats.</summary>
+    void UpdateJournal()
+    {
+        foreach (var s in _screens) _journal.Fell(s.Field, s.Scene.Weather, Active(s) && _config.Enabled && !(_dry && s.Same));
+        _companions.LightFall = _config.Enabled && !_dry && IdleActs.CanCatch(_scene.Weather) && _scene.Density <= 45 && _scene.Particles.Length == 0;
+        _companions.Holiday = _config.Companion.Holidays ? Holidays.On(DateTime.Now) : Holiday.None;
+        if (_journal.TakeMilestone() is { } m && _config.Companion.Milestones) _companions.ShowNote(m.Who, m.Card);
+        _journal.Tick();
+    }
+
     // ---------------------------------------------------------------- emotes and friends
 
     /// <summary>The small things they remark on.</summary>
@@ -341,14 +366,23 @@ sealed unsafe partial class EngineApp : IDisposable
             string who = news.From.Length > 0 ? news.From : "A friend";
             switch (news.What)
             {
-                case LinkNews.PetMayLeave: _companions.SendAway((CompanionKind)news.Kind); break;
+                case LinkNews.PetMayLeave:
+                    _companions.SendAway((CompanionKind)news.Kind);
+                    _journal.Visited();
+                    break;
                 case LinkNews.PetReturns:
                     _companions.BringBack();
                     _companions.ShowCard(false, news.Card, news.From.Length > 0 ? $"Back from {news.From}'s" : "");
+                    _journal.Keep(news.Card, news.From, souvenir: true);
                     break;
                 case LinkNews.GuestArrives:
                     if (!_companions.Welcome((CompanionKind)news.Kind, news.Size, news.Stay)) _link.GuestLeft(now); // nobody home: straight back
-                    else _companions.ShowCard(true, news.Card, $"From {who}");
+                    else
+                    {
+                        _companions.ShowCard(true, news.Card, $"From {who}");
+                        _journal.Hosted();
+                        _journal.Keep(news.Card, news.From, souvenir: false);
+                    }
                     break;
                 case LinkNews.GustArrives:
                     foreach (var s in _screens) if (s.Home && Active(s)) s.Field.Gust((Weather)news.Kind, (_arrivals & 1) == 0);
@@ -363,11 +397,12 @@ sealed unsafe partial class EngineApp : IDisposable
     }
 
     /// <param name="sleepover">Stay over until called home, whatever the settings say.</param>
-    void SendVisit(bool sleepover = false)
+    /// <param name="to">The friend to visit, or 0 for any.</param>
+    void SendVisit(bool sleepover = false, ulong to = 0)
     {
         if (_companions.Traveller() is not { } pet) return;
         var link = _config.Link;
-        if (!_link.AskToVisit(pet.Kind, pet.Size, Now, link.Card, sleepover || link.Sleepover) || link.Card.IsEmpty) return;
+        if (!_link.AskToVisit(pet.Kind, pet.Size, Now, link.Card, sleepover || link.Sleepover, to) || link.Card.IsEmpty) return;
         (link.Note, link.Gift) = ("", Gift.None); // a postcard goes once
         _saveAt = Now + SaveDelay;
     }
@@ -492,6 +527,7 @@ sealed unsafe partial class EngineApp : IDisposable
         UpdateFocus();
         UpdateEmotes(started);
         UpdateLink(started);
+        UpdateJournal();
 
         double now = Now, elapsed = now - _statAt;
         if (elapsed >= 0.9)
@@ -653,7 +689,11 @@ sealed unsafe partial class EngineApp : IDisposable
             Particles = particles, State = _state, HotkeyOk = _hotkeyOk,
             Scene = _scene, Falling = !_dry, Local = _local, Focus = _companions.Focus.Describe(Now), Link = _link.Describe(_config.Link), Friends = _link.Open ? _link.Brain.Friends : 0, Play = _playMode,
             Newer = _link.Open && _link.Brain.AnyNewer != 0, Away = _link.Brain.PetIsAway ? _link.Brain.NameOf(_link.Brain.Host) : "",
+            Scrapbook = _journal.Book.Edition,
+            Together = _link.Open && _link.Brain.All.Any(f => f.Version >= 3),
         };
+        // The window reads the scrapbook from its file, so keep that up to date while it is open, every few seconds at most.
+        if (_journal.Book.Dirty && Now >= _nextFlush) { _journal.Flush(); _nextFlush = Now + 5; }
         SendText(_settings, Ipc.Status, JsonSerializer.Serialize(status, CozyJson.Default.EngineStatus), _hwnd);
     }
 
@@ -694,7 +734,7 @@ sealed unsafe partial class EngineApp : IDisposable
                 else if (w == Ipc.Sweep) Sweep();
                 else if (w == Ipc.Visit) _visitors.Summon();
                 else if (w == Ipc.Reload) LoadPacks();
-                else if (w == Ipc.Focus) SetFocus((int)l);
+                else if (w == Ipc.Focus) SetFocus(Math.Abs((int)l), together: l < 0);
                 else if (w == Ipc.Gust) _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now);
                 else if (w == Ipc.SendVisit) SendVisit();
                 else if (w == Ipc.Play) _playMode = !_playMode;
@@ -747,29 +787,33 @@ sealed unsafe partial class EngineApp : IDisposable
     }
 
     string? _askedAbout;
+    double _nextFlush;
 
     void ShowPetMenu(string id)
     {
         if (_inMenu) return;
         _inMenu = true;
         SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
-        var choice = _tray.ShowPetMenu(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null,
-            _link.Open && _link.Brain.AnyNewer != 0);
+        var friends = _link.Open ? _link.Brain.All.ToList() : [];
+        var (choice, friend) = _tray.ShowPetMenu(_companions.Focus, Now, _companions.Count > 1, _playMode, friends);
         KillTimer(_hwnd, 1);
         _inMenu = false;
+        if (friend == 0 && friends.Count > 0) friend = Friend;
         switch (choice)
         {
             case PetChoice.Focus25: SetFocus(25); break;
             case PetChoice.Focus50: SetFocus(50); break;
+            case PetChoice.Together25: SetFocus(25, together: true); break;
+            case PetChoice.Together50: SetFocus(50, together: true); break;
             case PetChoice.Stop: SetFocus(0); break;
             case PetChoice.Nap: _companions.Suggest(Company.Nap); break;
             case PetChoice.Play: _companions.Suggest(Company.Tag); break;
             case PetChoice.Open: OpenSettings(); break;
             case PetChoice.PlayMode: _playMode = !_playMode; break;
-            case PetChoice.Visit: SendVisit(); break;
-            case PetChoice.Sleepover: SendVisit(sleepover: true); break;
-            case PetChoice.Fight: StartFight(Friend); break;
-            case PetChoice.LookOver: OpenLookout(Friend); break;
+            case PetChoice.Visit: SendVisit(to: friends.Count > 1 ? friend : 0); break;
+            case PetChoice.Sleepover: SendVisit(sleepover: true, to: friends.Count > 1 ? friend : 0); break;
+            case PetChoice.Fight: StartFight(friend); break;
+            case PetChoice.LookOver: OpenLookout(friend); break;
             case PetChoice.Gust: _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now); break;
             case PetChoice.Hide:
                 // The last one out switches the companion off, so it can be switched back on the same way.
@@ -799,12 +843,30 @@ sealed unsafe partial class EngineApp : IDisposable
 
     // ---------------------------------------------------------------- focus and packs
 
-    void SetFocus(int minutes)
+    /// <param name="together">Ask everyone linked to join in.</param>
+    void SetFocus(int minutes, bool together = false)
     {
         if (minutes > 0) _companions.Focus.Start(minutes, Now);
         else _companions.Focus.Stop();
+        if (minutes > 0 && together && _link.Open) _link.Brain.InviteFocus(minutes, Now, LinkUp.Clock);
+        else _link.Brain.LeaveFocus(Now, LinkUp.Clock);
+        _companions.Focus.With = "";
         _nextPolicy = 0;
     }
+
+    /// <summary>Takes up a friend's invitation to focus at the same time.</summary>
+    void JoinFocus()
+    {
+        if (_link.Brain.JoinFocus(Now, LinkUp.Clock) is { } join)
+        {
+            _companions.Focus.StartUntil(join.Minutes, Now + join.Seconds);
+            FocusFriends();
+        }
+        UpdatePanel();
+        _nextPolicy = 0;
+    }
+
+    void FocusFriends() => _companions.Focus.With = string.Join(" and ", _link.Brain.FocusBuddies.Take(3));
 
     void UpdateFocus()
     {
@@ -813,7 +875,15 @@ sealed unsafe partial class EngineApp : IDisposable
         bool begins = happened == FocusEvent.BreakBegins;
         if (_config.FocusChime) _soundscape.Chime(rising: begins);
         var timer = _companions.Focus;
-        if (begins) _tray.Notify("Time for a break", $"That was {timer.Minutes} minutes of focus. Take {timer.MinutesLeft(Now)}.");
+        string with = timer.With;
+        if (begins)
+        {
+            _journal.Focused(timer.Minutes);
+            _link.Brain.FocusDone();
+            timer.With = "";
+        }
+        if (begins && with.Length > 0) _tray.Notify("Time for a break", $"You and {with} did {timer.Minutes} minutes of focus. Take {timer.MinutesLeft(Now)}.");
+        else if (begins) _tray.Notify("Time for a break", $"That was {timer.Minutes} minutes of focus. Take {timer.MinutesLeft(Now)}.");
         else _tray.Notify("Break over", "Right-click a companion when you're ready for another round.");
         if (!begins) return;
         _companions.Celebrate();
@@ -876,6 +946,7 @@ sealed unsafe partial class EngineApp : IDisposable
         _panel?.Dispose();
         _lookout?.Dispose();
         _companions.Dispose();
+        _journal.Flush();
         ReleaseGraphics();
         s_instance = null;
         DestroyWindow(_hwnd);

@@ -7,7 +7,7 @@ namespace CozyDesk.Mac;
 enum Choice
 {
     None, Toggle, Sweep, Companion, Sound, Play, Secret, Open, Quit,
-    Focus25, Focus50, StopFocus, Nap, Tag, Hide, Visit, Gust, Sleepover, Fight, LookOver, SendHome,
+    Focus25, Focus50, StopFocus, Nap, Tag, Hide, Visit, Gust, Sleepover, Fight, LookOver, SendHome, Together25, Together50,
     Preset = 1000,
 }
 
@@ -102,9 +102,9 @@ static unsafe class Menus
 
     static bool s_popping;
 
-    /// <summary>The menu on a companion, at the pointer. Returns what was chosen once it closes.</summary>
-    /// <param name="newer">The friend has the newer CozyDesk, which can have sleepovers, look-overs and snowball fights.</param>
-    public static Choice Pet(FocusTimer focus, double now, bool several, bool playing, string? friend, bool newer = false)
+    /// <summary>The menu on a companion, at the pointer. Returns what was chosen once it closes and, for a choice about one friend, who.</summary>
+    /// <param name="friends">Everyone in the room. With one friend the choices name them; with several each has a list of names.</param>
+    public static (Choice Choice, ulong Friend) Pet(FocusTimer focus, double now, bool several, bool playing, IReadOnlyList<FriendInfo> friends)
     {
         nint menu = Send(New("NSMenu"), Sel("autorelease"));
         Send(menu, Sel("setAutoenablesItems:"), 0);
@@ -116,6 +116,11 @@ static unsafe class Menus
         }
         Add(menu, "Focus for 25 minutes", Choice.Focus25);
         Add(menu, "Focus for 50 minutes", Choice.Focus50);
+        if (focus.State == FocusState.Off && friends.Any(f => f.Version >= 3))
+        {
+            Add(menu, "Focus together for 25 minutes", Choice.Together25);
+            Add(menu, "Focus together for 50 minutes", Choice.Together50);
+        }
         Line(menu);
         if (several && focus.State != FocusState.Working)
         {
@@ -124,22 +129,47 @@ static unsafe class Menus
             Line(menu);
         }
         Add(menu, "Play mode: throw snowballs", Choice.Play, playing);
-        if (friend is not null)
+        if (friends.Count == 1)
         {
-            Add(menu, $"Visit {friend}", Choice.Visit);
-            if (newer)
+            var f = friends[0];
+            Add(menu, $"Visit {f.Name}", Id(Choice.Visit, 0));
+            if (f.Version >= 2)
             {
-                Add(menu, $"Sleep over at {friend}'s", Choice.Sleepover);
-                Add(menu, $"Snowball fight with {friend}", Choice.Fight);
-                Add(menu, $"Look over at {friend}'s desk", Choice.LookOver);
+                Add(menu, $"Sleep over at {f.Name}'s", Id(Choice.Sleepover, 0));
+                Add(menu, $"Snowball fight with {f.Name}", Id(Choice.Fight, 0));
+                Add(menu, $"Look over at {f.Name}'s desk", Id(Choice.LookOver, 0));
             }
-            Add(menu, $"Send a gust to {friend}", Choice.Gust);
+            Add(menu, $"Send a gust to {f.Name}", Choice.Gust);
+        }
+        else if (friends.Count > 1)
+        {
+            void List(Choice choice, string title, bool newer)
+            {
+                nint sub = Submenu(menu, title);
+                Send(sub, Sel("setAutoenablesItems:"), 0);
+                for (int i = 0; i < friends.Count; i++) Add(sub, friends[i].Name, Id(choice, i), enabled: !newer || friends[i].Version >= 2);
+            }
+            List(Choice.Visit, "Visit", false);
+            if (friends.Any(f => f.Version >= 2))
+            {
+                List(Choice.Sleepover, "Sleep over at", true);
+                List(Choice.Fight, "Snowball fight with", true);
+                List(Choice.LookOver, "Look over at", true);
+            }
+            Add(menu, "Send a gust to everyone", Choice.Gust);
         }
         Line(menu);
         Add(menu, "Hide this one", Choice.Hide);
         Add(menu, "Open CozyDesk…", Choice.Open);
-        return Pop(menu);
+        var chosen = Pop(menu);
+        if ((int)chosen < FriendIds) return (chosen, 0);
+        int index = (int)chosen / FriendIds - 1;
+        return ((Choice)((int)chosen % FriendIds), index < friends.Count ? friends[index].Id : 0);
     }
+
+    /// <summary>Choices about one friend carry which one in the hundreds.</summary>
+    const int FriendIds = 100;
+    static Choice Id(Choice choice, int friend) => (Choice)((friend + 1) * FriendIds + (int)choice);
 
     /// <summary>The menu on a friend's companion who is visiting.</summary>
     public static Choice Guest(string friend, bool newer)

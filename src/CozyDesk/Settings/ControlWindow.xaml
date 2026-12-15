@@ -349,6 +349,7 @@
                 <RadioButton x:Name="TabLook" Style="{StaticResource Segment}" Content="Look" IsChecked="True" Checked="OnTab"/>
                 <RadioButton x:Name="TabPets" Style="{StaticResource Segment}" Content="Pets" Checked="OnTab"/>
                 <RadioButton x:Name="TabExtras" Style="{StaticResource Segment}" Content="Extras" Checked="OnTab"/>
+                <RadioButton x:Name="TabScrapbook" Style="{StaticResource Segment}" Content="Scrapbook" Checked="OnTab"/>
                 <RadioButton x:Name="TabSystem" Style="{StaticResource Segment}" Content="System" Checked="OnTab"/>
             </UniformGrid>
         </Border>
@@ -359,6 +360,7 @@
                 <StackPanel x:Name="PetsPage" Visibility="Collapsed"/>
                 <StackPanel x:Name="ExtrasPage" Visibility="Collapsed"/>
                 <StackPanel x:Name="SystemPage" Visibility="Collapsed"/>
+                <StackPanel x:Name="ScrapbookPage" Visibility="Collapsed"/>
             </Grid>
         </ScrollViewer>
 

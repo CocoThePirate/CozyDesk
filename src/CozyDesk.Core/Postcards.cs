@@ -1,7 +1,8 @@
 namespace CozyDesk.Core;
 
 /// <summary>A tiny present a visiting pet carries. The last few are souvenirs, brought home from the weather where it stayed.</summary>
-public enum Gift : byte { None, Coffee, Clover, Flower, Umbrella, Snowflake, Blossom, Leaf, Raindrop, Firefly }
+/// The last two are for the scrapbook's milestones.
+public enum Gift : byte { None, Coffee, Clover, Flower, Umbrella, Snowflake, Blossom, Leaf, Raindrop, Firefly, Snowball, Paw }
 
 /// <summary>What a visiting pet brings: a short note and a gift. Both can be left out.</summary>
 public readonly record struct Postcard(string Note, Gift Gift)
@@ -51,6 +52,8 @@ public static class PostcardArt
         Gift.Leaf => ["....O....", "...OOO...", "..OOOOO..", ".OOONOOO.", "OOOONOOOO", ".OOONOOO.", "..OONOO..", "....N....", "....N...."],
         Gift.Raindrop => ["....U....", "....U....", "...UUU...", "..UUUUU..", ".UUWUUUU.", ".UWUUUUU.", ".UUUUUUU.", "..UUUUU..", "...UUU..."],
         Gift.Firefly => ["..KKKKK..", "...KKK...", "..K...K..", ".K..Y..K.", ".K.YYY.K.", ".K..Y..K.", ".K.Y...K.", ".K.....K.", "..KKKKK.."],
+        Gift.Snowball => ["...CCC...", ".CWWWWWC.", ".WWWWWWW.", "CWWWWWWSC", "CWWWWWSSC", "CWWWWSSSC", ".WWWSSSW.", ".CSSSSSC.", "...CCC..."],
+        Gift.Paw => [".N.....N.", "NNN...NNN", ".N.N.N.N.", "..NNN.NN.", "...N.....", "..NNNNN..", ".NNNNNNN.", ".NNNNNNN.", "..NN.NN.."],
         _ => [],
     };
 
@@ -58,7 +61,7 @@ public static class PostcardArt
     {
         'K' => 0xFF3B2A2E, 'W' => 0xFFFFF9F0, 'B' => 0xFF7A4B32, 'G' => 0xFFB9B2AA, 'L' => 0xFF5DAA4F, 'D' => 0xFF3E7D3A,
         'P' => 0xFFE8708C, 'Q' => 0xFFF6B7C8, 'Y' => 0xFFF2C744, 'R' => 0xFFD9474B, 'C' => 0xFF6FA3D6, 'O' => 0xFFE58A2E, 'N' => 0xFF8A5A33,
-        'U' => 0xFF5B9BE0, _ => 0,
+        'U' => 0xFF5B9BE0, 'S' => 0xFFC9D6E6, _ => 0,
     };
 
     /// <summary>Draws a gift with its top-left at a point.</summary>

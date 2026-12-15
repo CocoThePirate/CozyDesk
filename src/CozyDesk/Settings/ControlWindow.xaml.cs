@@ -103,6 +103,12 @@ public partial class ControlWindow : Window
         _focusText.Text = s.Focus.Length > 0 ? s.Focus : "Your companions get out a book or a laptop and keep you company";
         _linkText.Text = s.Link;
         _visitButton.IsEnabled = _gustButton.IsEnabled = s.Friends > 0;
+        _togetherButtons.Visibility = s.Together ? Visibility.Visible : Visibility.Collapsed;
+        if (s.Scrapbook != _scrapbookEdition)
+        {
+            _scrapbookEdition = s.Scrapbook;
+            if (ScrapbookPage.Visibility == Visibility.Visible) BuildScrapbook();
+        }
         _lookButton.IsEnabled = _fightButton.IsEnabled = s.Newer;
         _recallButton.IsEnabled = s.Newer && s.Away.Length > 0;
         _recallButton.Content = s.Away.Length > 0 ? $"Call back from {s.Away}'s" : "Call back";
@@ -207,7 +213,9 @@ public partial class ControlWindow : Window
         _playButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Start play mode", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 6), ToolTip = "Throw without holding any keys" };
         _playButton.Click += (_, _) => Tell(Ipc.Play);
         pet.Children.Add(_playButton);
-        Toggle(pet, "Idle antics", "Now and then a yawn, a stretch or a chase. The owl hoots at midnight if sound is on", () => _config.Companion.Antics, v => _config.Companion.Antics = v);
+        Toggle(pet, "Idle antics", "Now and then a yawn, a stretch, a chase, or a snowflake caught on the nose. The owl hoots at midnight if sound is on", () => _config.Companion.Antics, v => _config.Companion.Antics = v);
+        Toggle(pet, "Milestones", "A little bubble when a count in your scrapbook reaches a round number", () => _config.Companion.Milestones, v => _config.Companion.Milestones = v);
+        Toggle(pet, "Holiday accents", "Party hats on New Year's Day, hearts on Valentine's, pumpkins at Halloween and Santa hats from 20 to 26 December", () => _config.Companion.Holidays, v => _config.Companion.Holidays = v);
 
         var focus = Card(PetsPage);
         focus.Children.Add(Label("Focus timer"));
@@ -223,6 +231,15 @@ public partial class ControlWindow : Window
             timers.Children.Add(start);
         }
         focus.Children.Add(timers);
+        _togetherButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 0, 4) };
+        foreach (int minutes in new[] { 25, 50 })
+        {
+            var start = new Button { Style = (Style)FindResource("PillButton"), Content = $"Together, {minutes} min", Margin = new(0, 0, 8, 0), ToolTip = "Everyone linked under Cozy window is asked to join in" };
+            AutomationProperties.SetName(start, $"Focus together for {minutes} minutes");
+            start.Click += (_, _) => Tell(Ipc.Focus, -minutes);
+            _togetherButtons.Children.Add(start);
+        }
+        focus.Children.Add(_togetherButtons);
         Toggle(focus, "Chime", "A few soft bells when it's time for a break", () => _config.FocusChime, v => _config.FocusChime = v);
 
         BuildLink(Card(ExtrasPage));
@@ -438,7 +455,7 @@ public partial class ControlWindow : Window
 
         var address = Field("Friend's address");
         details.Children.Add(Label("Friend's address (optional)"));
-        details.Children.Add(Note("Not needed on the same Wi-Fi or network. Over the internet, both install a VPN such as Tailscale and enter each other's address here"));
+        details.Children.Add(Note("Not needed on the same Wi-Fi or network. Over the internet, everyone installs a VPN such as Tailscale. Each of you enters one friend's address, and the rest of the group is found from there"));
         address.Margin = new(0, 5, 0, 8);
         details.Children.Add(address);
 
@@ -481,7 +498,8 @@ public partial class ControlWindow : Window
         _fightButton.Click += (_, _) => Tell(Ipc.Fight);
         _recallButton.Click += (_, _) => Tell(Ipc.Recall);
         details.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 2, 0, 4), Children = { _lookButton, _fightButton, _recallButton } });
-        details.Children.Add(Note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need your friend to have CozyDesk 2.1 or later"));
+        details.Children.Add(Note("Up to 8 friends can share a room code. Right-click a pet to choose who to visit, look over at or challenge"));
+        details.Children.Add(Note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need CozyDesk 2.1 or later. Groups and focusing together need 3.0"));
         details.Children.Add(Note("Messages are encrypted and go straight to your friend, with no server. Windows may ask once whether to allow CozyDesk on your network"));
         _refresh.Add(() => details.Visibility = _config.Link.Enabled ? Visibility.Visible : Visibility.Collapsed);
 
@@ -526,6 +544,8 @@ public partial class ControlWindow : Window
     static string NameOf(CompanionKind kind) => kind == CompanionKind.RedPanda ? "Red panda" : kind.ToString();
 
     TextBlock _focusText = null!;
+    StackPanel _togetherButtons = null!;
+    int _scrapbookEdition = -1;
     StackPanel _particleCard = null!;
     readonly List<(ToggleButton Tile, Func<bool> Chosen)> _particleTiles = [];
 
@@ -811,6 +831,77 @@ public partial class ControlWindow : Window
                 };
                 results.Children.Add(choice);
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- the scrapbook
+
+    /// <summary>Reads the scrapbook the engine keeps and lays it out: fun counts, snowball fights, gifts and postcards.</summary>
+    void BuildScrapbook()
+    {
+        var book = Scrapbook.Load(ConfigStore.Default().Directory);
+        ScrapbookPage.Children.Clear();
+        var st = book.Stats;
+        string N(long n) => n.ToString("N0", CultureInfo.CurrentCulture);
+
+        var counts = Card(ScrapbookPage);
+        counts.Children.Add(Label("Fun stats"));
+        counts.Children.Add(Note("Counted on this computer only. Nothing here is sent anywhere"));
+        void Count(string what, string value) => Row(counts, what, null, new TextBlock { Text = value, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        Count("Snowflakes fallen", N(st.Snowflakes));
+        if (st.Petals > 0) Count("Petals fallen", N(st.Petals));
+        if (st.Leaves > 0) Count("Leaves fallen", N(st.Leaves));
+        if (st.Raindrops > 0) Count("Raindrops fallen", N(st.Raindrops));
+        Count("Caught on a nose", N(st.Caught));
+        Count("Snowballs thrown", N(st.SnowballsThrown));
+        Count("Time spent focusing", st.FocusMinutes >= 60 ? $"{st.FocusMinutes / 60} h {st.FocusMinutes % 60} min" : $"{st.FocusMinutes} min");
+        Count("Visits to friends", N(st.VisitsMade));
+        Count("Guests welcomed", N(st.GuestsHosted));
+        foreach (var (kind, distance) in st.Walked.OrderByDescending(w => w.Value))
+            Count($"{(Enum.TryParse<CompanionKind>(kind, out var k) ? NameOf(k) : kind.Replace(Pack.IdPrefix, ""))} has walked", $"{N((long)distance)} px");
+
+        var fights = Card(ScrapbookPage);
+        fights.Children.Add(Label("Snowball fights"));
+        if (book.Fights.Count == 0) fights.Children.Add(Note("None yet. Right-click a pet while linked to challenge a friend"));
+        foreach (var f in book.Fights.OrderByDescending(f => f.Wins + f.Losses))
+            Row(fights, $"Against {f.Friend}", null, new TextBlock { Text = $"{f.Wins} won · {f.Losses} lost", VerticalAlignment = VerticalAlignment.Center });
+
+        var gifts = Card(ScrapbookPage);
+        gifts.Children.Add(Label("Gifts"));
+        if (book.Gifts.Count == 0) gifts.Children.Add(Note("Gifts friends send and souvenirs your pets bring home are kept here"));
+        var shelf = new WrapPanel { Margin = new(0, 6, 0, 0) };
+        foreach (var (gift, count) in book.Gifts.OrderByDescending(g => g.Value))
+        {
+            var picture = GiftPicture(gift);
+            picture.Width = picture.Height = 27;
+            shelf.Children.Add(new StackPanel
+            {
+                Margin = new(0, 0, 14, 6), ToolTip = gift.ToString(),
+                Children = { picture, new TextBlock { Text = $"× {count}", FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center } },
+            });
+        }
+        gifts.Children.Add(shelf);
+
+        var cards = Card(ScrapbookPage);
+        cards.Children.Add(Label("Postcards"));
+        if (book.Keepsakes.Count == 0) cards.Children.Add(Note("Postcards from friends' pets, and souvenirs from your pets' sleepovers, are kept here"));
+        foreach (var k in Enumerable.Reverse(book.Keepsakes).Take(40))
+        {
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            string who = k.From.Length > 0 ? k.From : "a friend";
+            text.Children.Add(Note((k.Souvenir ? $"Souvenir from {who}'s" : $"From {who}") + "  ·  " + k.When.ToString("d MMM", CultureInfo.CurrentCulture)));
+            if (k.Note.Length > 0) text.Children.Add(new TextBlock { Text = k.Note, TextWrapping = TextWrapping.Wrap });
+            var row = new DockPanel { Margin = new(0, 6, 0, 2) };
+            if (k.Gift != Gift.None)
+            {
+                var picture = GiftPicture(k.Gift);
+                picture.Width = picture.Height = 27;
+                picture.Margin = new(0, 0, 10, 0);
+                DockPanel.SetDock(picture, Dock.Left);
+                row.Children.Add(picture);
+            }
+            row.Children.Add(text);
+            cards.Children.Add(row);
         }
     }
 
@@ -1110,6 +1201,8 @@ public partial class ControlWindow : Window
         PetsPage.Visibility = sender == TabPets ? Visibility.Visible : Visibility.Collapsed;
         ExtrasPage.Visibility = sender == TabExtras ? Visibility.Visible : Visibility.Collapsed;
         SystemPage.Visibility = sender == TabSystem ? Visibility.Visible : Visibility.Collapsed;
+        ScrapbookPage.Visibility = sender == TabScrapbook ? Visibility.Visible : Visibility.Collapsed;
+        if (sender == TabScrapbook) BuildScrapbook();
         Pages.ScrollToTop();
     }
 
