@@ -145,7 +145,7 @@ public sealed record Scrapbook
         return Crossed((long)before, (long)after, WalkSteps) is { } round ? new(kind, $"{Round(round)} pixels walked!", Gift.Paw) : null;
     }
 
-    public long TotalFallen => Stats.Snowflakes + Stats.Petals + Stats.Leaves + Stats.Raindrops;
+    [JsonIgnore] public long TotalFallen => Stats.Snowflakes + Stats.Petals + Stats.Leaves + Stats.Raindrops;
 
     static readonly long[] FallSteps = Steps(1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000);
     static readonly long[] SmallSteps = Steps(10, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000);
