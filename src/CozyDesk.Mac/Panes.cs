@@ -172,6 +172,7 @@ sealed unsafe class PetWindow : IPetView
     static void OnDown(nint self, nint what, nint e)
     {
         if (!s_views.TryGetValue(self, out var w)) return;
+        if ((Send(e, Sel("modifierFlags")) & 1 << 18) != 0) { w.MenuAsked?.Invoke(); return; } // Control-click is the Mac's right click
         (w._pressed, w._dragging, w._pressedAt) = (true, false, Pointer);
     }
 

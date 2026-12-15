@@ -28,6 +28,7 @@ sealed unsafe partial class App
         public readonly ParticleField Field = new((uint)Environment.TickCount | 1);
         public Overlay? Overlay;
         public Dock.Place Dock;
+        public bool Placed;
         /// <summary>Where the companions walk, in pixels: the top of the Dock, or the bottom of the screen.</summary>
         public float Ground => Dock.AtBottom ? (float)(Display.Frame.H - Dock.Height) * Scale : Height;
         /// <summary>The stretch they walk along: the Dock, or the whole width.</summary>
@@ -386,7 +387,8 @@ sealed unsafe partial class App
         float spot = _companions.GreetingSpot;
         var habitat = new Habitat
         {
-            Width = s.Width, Ground = s.Height, Scale = s.Scale, Pile = s.Field.Pile,
+            // Walkers go along the top of the Dock rather than across its icons.
+            Width = s.Width, Ground = s.Ground, Scale = s.Scale, Pile = s.Field.Pile,
             Weather = _scene.Weather, Fair = _dry, Night = _night,
             CompanionX = float.IsNaN(spot) ? spot : spot + s.Span.Left, Hush = _hush,
         };
@@ -402,7 +404,7 @@ sealed unsafe partial class App
         if (!snow && !climbing)
         {
             if (!_ledgesInUse) return;
-            _ledgesInUse = _snowOnLedges = false;
+            _ledgesInUse = _snowOnLedges = _refill = false;
             _scout.Forget();
             _petLedges.Clear();
             _companions.SetLedges(_petLedges);
@@ -410,8 +412,8 @@ sealed unsafe partial class App
             return;
         }
         _ledgesInUse = true;
-        if (!_scout.Update(now) && snow == _snowOnLedges) return;
-        _snowOnLedges = snow;
+        if (!_scout.Update(now) && snow == _snowOnLedges && !_refill) return;
+        (_snowOnLedges, _refill) = (snow, false);
         foreach (var s in _screens)
         {
             float lowest = (float)(s.Display.Frame.H - s.Dock.Height);
@@ -496,8 +498,14 @@ sealed unsafe partial class App
         _pause = AutoPause.Evaluate(_config, MacState.Read());
         foreach (var s in _screens)
         {
-            s.Dock = Dock.Find(s.Display.Frame, s.Display.Free);
+            var dock = Dock.Find(s.Display.Frame, s.Display.Free);
             s.Field.SetBounds(s.Width, s.Height, s.Height, s.Scale);
+            if (dock != s.Dock || !s.Placed)
+            {
+                (s.Dock, s.Placed) = (dock, true);
+                if (_ledgesInUse) _refill = true; // the Dock is one of the ledges
+                else SetFieldLedges(s, []);
+            }
             // An app in full screen has a desktop of its own, where the overlay is not shown: it is then hidden from view.
             s.Fullscreen = s.Overlay is { Visible: true } o && !o.Seen;
         }
@@ -572,6 +580,7 @@ sealed unsafe partial class App
     }
 
     string _homeId = "";
+    bool _refill;
 
     ScreenScene? OwnScene(string id) => _config.Screens.Find(s => s.Monitor.Equals(id, StringComparison.OrdinalIgnoreCase));
 

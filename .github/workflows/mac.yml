@@ -3,6 +3,7 @@ name: Mac app
 on:
   push:
     branches: [mac]
+    paths-ignore: ["mac-preview/**"] # the finished download and its instructions
   workflow_dispatch:
 
 permissions:

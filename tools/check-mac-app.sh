@@ -7,6 +7,8 @@ mkdir -p "$shots"
 sw_vers
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; } # macOS has no "timeout"
 bad=0
+echo -n "Real Dock (left, top, width, height): "
+within 20 osascript -e 'tell application "System Events" to tell process "Dock" to get {position, size} of list 1' || echo "not available here"
 
 # name, seconds to run, seconds before the picture, steps to take, settings
 check() {
