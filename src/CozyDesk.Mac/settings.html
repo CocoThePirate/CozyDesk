@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CozyDesk</title>
+<style>
+  :root { color-scheme: dark; --back:#2A201C; --card:#382C26; --raised:#4A3B33; --track:#604D42; --ink:#F8EDE0; --muted:#C2AE9F; --accent:#E9A15B; --good:#9CC488; }
+  :root.light { color-scheme: light; --back:#EAF1F8; --card:#FFFFFF; --raised:#DCE7F2; --track:#C3D2E1; --ink:#22324A; --muted:#53677E; --accent:#3D7AB5; --good:#3E9B6B; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--back); color: var(--ink); font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-user-select: none; user-select: none; }
+  input[type=text] { -webkit-user-select: text; user-select: text; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--back); padding: 14px 18px 0; }
+  .top { display: flex; align-items: center; gap: 10px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(#F2A65E, #CF6A3D); display: grid; place-items: center; }
+  .logo svg { width: 20px; height: 20px; stroke: #FFF8EE; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; flex: 1; }
+  .status { display: flex; align-items: center; gap: 7px; margin: 10px 0 2px; color: var(--muted); font-size: 12px; min-height: 18px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.on { background: var(--good); }
+  .badge { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+  .chip { border: 1px solid var(--track); background: transparent; color: var(--ink); border-radius: 14px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: var(--back); }
+  .chip .x { opacity: .6; font-size: 11px; }
+  .chip input { width: 120px; background: var(--raised); color: var(--ink); border: 0; outline: none; font: inherit; }
+  nav { display: flex; gap: 4px; margin-top: 10px; border-bottom: 1px solid var(--raised); }
+  nav button { flex: 1; background: none; border: 0; color: var(--muted); font: inherit; font-weight: 600; padding: 9px 0 8px; border-bottom: 2px solid transparent; cursor: pointer; }
+  nav button.on { color: var(--ink); border-color: var(--accent); }
+  main { padding: 10px 18px 24px; }
+  .page { display: none; }
+  .page.on { display: block; }
+  .card { background: var(--card); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+  .card.hidden, .hidden { display: none; }
+  .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .row .text { flex: 1; }
+  .note { color: var(--muted); font-size: 11.5px; }
+  .label { font-weight: 500; }
+  .switch { position: relative; width: 38px; height: 22px; flex: none; }
+  .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; cursor: pointer; z-index: 1; }
+  .switch span { position: absolute; inset: 0; background: var(--track); border-radius: 11px; transition: background .15s; }
+  .switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::after { transform: translateX(16px); background: #fff; }
+  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .slider { display: grid; grid-template-columns: 104px 1fr 58px; align-items: center; gap: 8px; margin: 5px 0; }
+  .slider.wide { grid-template-columns: 150px 1fr 58px; }
+  .slider .value { text-align: right; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; width: 100%; height: 20px; margin: 0; }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); margin-top: -6px; border: 0; }
+  .pill { background: var(--raised); color: var(--ink); border: 0; border-radius: 14px; padding: 5px 12px; font: inherit; cursor: pointer; }
+  .pill:disabled { opacity: .45; cursor: default; }
+  .pill.accent { background: var(--accent); color: var(--back); font-weight: 600; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 8px 0 2px; }
+  .tile { background: var(--raised); border: 1.5px solid transparent; border-radius: 9px; color: var(--ink); font: inherit; font-size: 11px; padding: 7px 2px 6px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+  .tile.on { border-color: var(--accent); background: var(--track); }
+  .tile span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile svg { width: 24px; height: 24px; stroke: var(--accent); fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .tile img { image-rendering: pixelated; height: 44px; }
+  .field { display: flex; gap: 8px; margin: 6px 0 8px; }
+  .field input, input.text { flex: 1; width: 100%; background: var(--raised); color: var(--ink); border: 1px solid var(--track); border-radius: 6px; padding: 5px 8px; font: inherit; outline: none; }
+  .field input:focus, input.text:focus { border-color: var(--accent); }
+  .segments { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 8px 0 4px; }
+  .segments button { background: var(--raised); color: var(--ink); border: 0; border-radius: 7px; padding: 6px 0; font: inherit; font-size: 12px; cursor: pointer; }
+  .segments button.on { background: var(--accent); color: var(--back); font-weight: 600; }
+  .map { position: relative; background: var(--raised); border-radius: 6px; margin: 8px 0 4px; cursor: pointer; overflow: hidden; }
+  .map .box { position: absolute; border: 1.5px solid var(--accent); background: var(--track); border-radius: 5px; pointer-events: none; }
+  .screens { position: relative; margin: 10px 0 4px; }
+  .screens button { position: absolute; background: var(--raised); border: 1.5px solid var(--track); border-radius: 5px; color: var(--ink); font: inherit; font-size: 10.5px; cursor: pointer; }
+  .screens button.on { border-color: var(--accent); background: var(--track); }
+  select { background: var(--raised); color: var(--ink); border: 0; border-radius: 6px; padding: 4px 6px; font: inherit; }
+  .banner { border: 1.5px solid var(--accent); border-radius: 8px; padding: 9px 12px 10px; margin: 10px 0 4px; }
+  a { color: var(--accent); }
+  .icon-button { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 4px; border-radius: 6px; font-size: 15px; }
+  .icon-button:hover { background: var(--raised); }
+  kbd { font: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M12,2 V22 M3.3,7 L20.7,17 M3.3,17 L20.7,7 M9.5,4 L12,6.5 L14.5,4 M9.5,20 L12,17.5 L14.5,20"/></svg></div>
+    <h1>CozyDesk</h1>
+    <button class="icon-button" id="theme" title="Switch theme">◐</button>
+    <span class="label">Cozy weather</span>
+    <label class="switch"><input type="checkbox" id="master" aria-label="Cozy weather"><span></span></label>
+  </div>
+  <div class="status"><span class="dot" id="dot"></span><span id="state">Connecting…</span><span class="badge" id="badge"></span></div>
+  <div class="pills" style="margin:6px 0 0"><button class="pill accent hidden" id="sweep">Clear snow</button></div>
+  <div class="chips" id="presets"></div>
+  <nav><button class="on" data-page="look">Look</button><button data-page="pets">Pets</button><button data-page="extras">Extras</button><button data-page="system">System</button></nav>
+</header>
+<main>
+  <section class="page on" id="look"></section>
+  <section class="page" id="pets"></section>
+  <section class="page" id="extras"></section>
+  <section class="page" id="system"></section>
+</main>
+<script>
+"use strict";
+// Talks to CozyDesk through WebKit's message handler. Opened in an ordinary browser it shows made-up values instead.
+const bridge = window.webkit?.messageHandlers?.cozy;
+const post = message => bridge ? bridge.postMessage(JSON.stringify(message)) : console.log("→", message);
+
+let config = null, info = null, shown = null, falling = true, hotkeyOk = true, playing = false, friends = 0, newer = false, away = "";
+let pushTimer = 0, dragging = false, naming = false, capturing = false;
+const refreshers = [];
+const $ = id => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "text") e.textContent = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) e.append(c);
+  return e;
+}
+
+function edited() {
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(push, 40);
+  refreshHeader();
+}
+
+function push() {
+  clearTimeout(pushTimer);
+  pushTimer = 0;
+  post({ kind: "apply", config });
+}
+
+function tell(what, extra = {}) {
+  if (pushTimer) push(); // CozyDesk must know about a just-changed setting first
+  post({ kind: "do", what, ...extra });
+}
+
+function refresh() {
+  if (!config) return;
+  document.documentElement.classList.toggle("light", config.theme === "FrostedMorning");
+  $("master").checked = config.enabled;
+  for (const r of refreshers) r();
+  buildPresets();
+  refreshHeader();
+}
+
+const mirroring = () => config.localWeather.enabled && config.localWeather.place.length > 0;
+const showing = () => mirroring() && shown ? shown : config.scene;
+const canSweep = s => s.accumulate && ["Snow", "Sakura", "Autumn"].includes(s.weather);
+const sweepLabel = w => w === "Snow" ? "Clear snow" : w === "Sakura" ? "Rake petals" : "Rake leaves";
+
+function refreshHeader() {
+  const sweep = $("sweep");
+  sweep.classList.toggle("hidden", !(config.enabled && canSweep(showing())));
+  sweep.textContent = sweepLabel(showing().weather);
+  for (const chip of $("presets").querySelectorAll("[data-preset]")) chip.classList.toggle("on", !mirroring() && sameScene(JSON.parse(chip.dataset.preset), config.scene));
+}
+
+function sameScene(a, b) {
+  for (const k of ["weather", "opacity", "fallSpeed", "rampSeconds", "density", "size", "wind", "gust", "accumulate", "fairyLights", "particles"])
+    if ((a[k] ?? defaults[k]) !== (b[k] ?? defaults[k])) return false;
+  return true;
+}
+const defaults = { weather: "Snow", opacity: 80, fallSpeed: 1, rampSeconds: 4, density: 35, size: 1, wind: 10, gust: 30, accumulate: true, fairyLights: false, particles: "" };
+
+// ---------------------------------------------------------------- building blocks
+
+function card(page, hidden) {
+  const c = el("div", { class: "card" });
+  $(page).append(c);
+  if (hidden) refreshers.push(() => c.classList.toggle("hidden", hidden()));
+  return c;
+}
+
+const note = text => el("div", { class: "note", text });
+
+function row(parent, label, hint, control) {
+  const text = el("div", { class: "text" }, el("div", { class: "label", text: label }), hint ? note(hint) : null);
+  const r = el("div", { class: "row" }, text, control);
+  parent.append(r);
+  return r;
+}
+
+function toggle(parent, label, hint, get, set) {
+  const box = el("input", { type: "checkbox", "aria-label": label });
+  box.addEventListener("change", () => { set(box.checked); edited(); });
+  refreshers.push(() => box.checked = get());
+  row(parent, label, hint, el("label", { class: "switch" }, box, el("span")));
+  return box;
+}
+
+function slider(parent, label, min, max, step, format, get, set) {
+  const input = el("input", { type: "range", min, max, step, "aria-label": label });
+  const value = el("span", { class: "value" });
+  input.addEventListener("input", () => { value.textContent = format(+input.value); set(Math.round(+input.value * 100) / 100); edited(); });
+  input.addEventListener("pointerdown", () => dragging = true);
+  input.addEventListener("pointerup", () => dragging = false);
+  const r = el("div", { class: label.length > 14 ? "slider wide" : "slider" }, el("span", { class: "label", text: label }), input, value);
+  parent.append(r);
+  const update = () => { input.value = get(); value.textContent = format(+input.value); };
+  refreshers.push(update);
+  return { row: r, update };
+}
+
+function pill(text, click, cls = "pill") { return el("button", { class: cls, text, onclick: click }); }
+
+/// Shows a word on a button for a moment, then puts it back.
+function say(button, text) {
+  const before = button.textContent;
+  button.textContent = text;
+  button.disabled = true;
+  setTimeout(() => { button.textContent = before; button.disabled = false; }, 1600);
+}
+
+function tile(name, picture, chosen, choose) {
+  const t = el("button", { class: "tile", title: name, "aria-label": name }, picture, el("span", { text: name }));
+  t.addEventListener("click", () => { choose(!chosen()); edited(); refresh(); });
+  refreshers.push(() => t.classList.toggle("on", chosen()));
+  return t;
+}
+
+const picture = (src, height = 44) => { const i = el("img", { src, alt: "" }); i.style.height = height + "px"; return i; };
+
+const icons = {
+  Snow: "M12,2 V22 M3.3,7 L20.7,17 M3.3,17 L20.7,7 M9.5,4 L12,6.5 L14.5,4 M9.5,20 L12,17.5 L14.5,20 M3.6,10.4 L7.2,9.3 L6.4,5.7 M20.4,13.6 L16.8,14.7 L17.6,18.3 M6.4,18.3 L7.2,14.7 L3.6,13.6 M17.6,5.7 L16.8,9.3 L20.4,10.4",
+  Autumn: "M12,2 L14,6 L16,5 L15.3,10.5 L18.5,7.5 L19.3,9.5 L22,9 L20.7,12 L22,13.4 L17.4,17 L18,19 L12,18 L6,19 L6.6,17 L2,13.4 L3.3,12 L2,9 L4.7,9.5 L5.5,7.5 L8.7,10.5 L8,5 L10,6 Z M12,11 V22.5",
+  Rain: "M7,14.5 A4.4,4.4 0 0 1 7.3,5.8 A5.6,5.6 0 0 1 17.9,7.2 A3.7,3.7 0 0 1 17.5,14.5 Z M8.5,17.5 L7,21.5 M13,17.5 L11.5,21.5 M17.5,17.5 L16,21.5",
+  Fireflies: "M10,10.5 m-3,0 a3,3 0 1 0 6,0 a3,3 0 1 0 -6,0 M10,3.5 V4.5 M10,16.5 V17.5 M3,10.5 H4 M16,10.5 H17 M5.1,5.6 L5.8,6.3 M14.9,5.6 L14.2,6.3 M5.1,15.4 L5.8,14.7 M18.5,17.5 m-1.6,0 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0 M19.5,4.5 m-0.9,0 a0.9,0.9 0 1 0 1.8,0 a0.9,0.9 0 1 0 -1.8,0",
+};
+function weatherIcon(weather) {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  const petal = "M12,12 C8.6,9.6 8.8,5 11,3.2 L12,4.4 L13,3.2 C15.2,5 15.4,9.6 12,12 Z";
+  for (let i = 0; i < (weather === "Sakura" ? 5 : 1); i++) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", weather === "Sakura" ? petal : icons[weather]);
+    if (weather === "Sakura") path.setAttribute("transform", `rotate(${72 * i} 12 12.4)`);
+    svg.append(path);
+  }
+  return svg;
+}
+
+const petName = id => id === "RedPanda" ? "Red panda" : id;
+
+// ---------------------------------------------------------------- pages
+
+function build() {
+  for (const page of ["look", "pets", "extras", "system"]) $(page).replaceChildren();
+  refreshers.length = 0;
+  buildLook();
+  buildPets();
+  buildExtras();
+  buildSystem();
+}
+
+function buildLook() {
+  const weathers = el("div", { class: "tiles" });
+  $("look").append(el("div", { class: "card" }, weathers));
+  for (const weather of ["Snow", "Sakura", "Autumn", "Rain", "Fireflies"])
+    weathers.append(tile(weather, weatherIcon(weather),
+      () => mirroring() ? falling && shown?.weather === weather : !config.scene.particles && config.scene.weather === weather,
+      () => { config.localWeather.enabled = false; config.scene.weather = weather; config.scene.particles = ""; }));
+
+  const particlePacks = info.packs.filter(p => p.type === "Particle");
+  if (particlePacks.length) {
+    const c = card("look");
+    c.append(el("div", { class: "label", text: "Your own particles" }), note("Pick a weather above to go back"));
+    const t = el("div", { class: "tiles" });
+    c.append(t);
+    for (const pack of particlePacks)
+      t.append(tile(pack.name, picture(pack.portrait, Math.min(44, pack.height * 2)), () => !mirroring() && config.scene.particles === pack.id,
+        on => { config.localWeather.enabled = false; config.scene.particles = on ? pack.id : ""; config.scene.weather = "Autumn"; }));
+  }
+
+  buildLocalWeather(card("look"));
+  const particles = card("look");
+  slider(particles, "Density", 1, 100, 1, v => v < 12 ? "A few" : v > 88 ? "Blizzard" : `${v}%`, () => config.scene.density, v => config.scene.density = v);
+  slider(particles, "Opacity", 5, 100, 1, v => `${v}%`, () => config.scene.opacity, v => config.scene.opacity = v);
+  slider(particles, "Size", 0.5, 2.5, 0.05, v => `${v.toFixed(2)}×`, () => config.scene.size, v => config.scene.size = v);
+  const motion = card("look");
+  slider(motion, "Fall speed", 0.25, 3, 0.05, v => `${v.toFixed(2)}×`, () => config.scene.fallSpeed, v => config.scene.fallSpeed = v);
+  slider(motion, "Wind", -100, 100, 5, v => v === 0 ? "Still" : v < 0 ? `← ${-v}` : `${v} →`, () => config.scene.wind, v => config.scene.wind = v);
+  slider(motion, "Gustiness", 0, 100, 5, v => `${v}%`, () => config.scene.gust, v => config.scene.gust = v);
+  slider(motion, "Ramp-up time", 0, 20, 1, v => v === 0 ? "Instant" : `${v} s`, () => config.scene.rampSeconds, v => config.scene.rampSeconds = v);
+  const touches = card("look");
+  toggle(touches, "Pile up along the bottom", "Snow, petals and leaves settle on the Dock and at the bottom of the screen", () => config.scene.accumulate, v => config.scene.accumulate = v);
+  toggle(touches, "Settle on windows too", "On the tops of low windows. CozyDesk only asks macOS where windows are; it never looks inside them", () => config.settleOnWindows, v => config.settleOnWindows = v);
+  toggle(touches, "Melt on its own", "Otherwise it stays until you clear it", () => config.autoMelt, v => config.autoMelt = v);
+  toggle(touches, "Frosted corners", "Ice creeps in when snow reaches Blizzard", () => config.frostedCorners, v => config.frostedCorners = v);
+  toggle(touches, "Fairy lights", "Strung along the top of the screen", () => config.scene.fairyLights, v => config.scene.fairyLights = v);
+}
+
+function buildLocalWeather(c) {
+  toggle(c, "Match my local weather", "Rain when it rains, snow when it snows, fireflies on clear nights", () => config.localWeather.enabled, v => {
+    config.localWeather.enabled = v;
+    setTimeout(() => { refresh(); if (v && !config.localWeather.place) box.focus(); });
+  });
+  const details = el("div");
+  c.append(details);
+  const box = el("input", { type: "text", maxlength: 60, placeholder: "Town or city", "aria-label": "Town or city" });
+  const find = pill("Find", () => search());
+  box.addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+  const message = note(""), results = el("div", { class: "pills" });
+  details.append(el("div", { class: "field" }, box, find), message, results);
+  toggle(details, "My own scene on dry days", "Otherwise nothing falls until the weather turns", () => config.localWeather.ownSceneWhenDry, v => config.localWeather.ownSceneWhenDry = v);
+  const credit = note("Weather data by ");
+  credit.append(el("a", { href: "#", text: "Open-Meteo.com", onclick: e => { e.preventDefault(); post({ kind: "open", url: "https://open-meteo.com/" }); } }), ". It is told your place, to the nearest kilometer.");
+  details.append(credit);
+  refreshers.push(() => {
+    details.classList.toggle("hidden", !config.localWeather.enabled);
+    if (results.childElementCount) return;
+    if (document.activeElement !== box) box.value = config.localWeather.place;
+    message.textContent = config.localWeather.place ? "Weather, density, fall speed and wind are set for you. Pick any weather above to take over." : "Type your town or city, then press Find";
+  });
+
+  function search() {
+    if (box.value.trim().length < 2 || find.disabled) return;
+    results.replaceChildren();
+    message.textContent = "Searching…";
+    find.disabled = true;
+    post({ kind: "search", text: box.value.trim() });
+  }
+  cozy.places = places => {
+    find.disabled = false;
+    message.textContent = places === null ? "Couldn't reach Open-Meteo. Check your connection and try again." : places.length === 0 ? "No place by that name. Try a larger town nearby." : "Which one?";
+    for (const place of places ?? [])
+      results.append(pill(place.name, () => {
+        Object.assign(config.localWeather, { enabled: true, place: place.name, latitude: place.latitude, longitude: place.longitude });
+        results.replaceChildren();
+        box.value = place.name;
+        edited();
+        refresh();
+      }));
+  };
+}
+
+function buildPets() {
+  const c = card("pets");
+  toggle(c, "Desk companions", `Pick up to ${info.maxPets} to live on the Dock, and any flyers you like`, () => config.companion.visible, v => config.companion.visible = v);
+  const grid = el("div", { class: "tiles" });
+  c.append(grid);
+  const pets = config => config.companion.pets;
+  const flyers = () => ["butterfly", "bee", "bird"].filter(f => config.friends[f]).length;
+  for (const id of Object.keys(info.portraits).filter(k => !["Butterfly", "Bee", "Bird"].includes(k)))
+    grid.append(ground(petName(id), id, picture(info.portraits[id])));
+  for (const pack of info.packs.filter(p => p.type === "Companion"))
+    grid.append(ground(pack.name, pack.id, picture(pack.portrait, Math.min(44, pack.height * 2))));
+  for (const [name, key] of [["Butterfly", "butterfly"], ["Bee", "bee"], ["Bird", "bird"]])
+    grid.append(tile(name, picture(info.portraits[name], 32), () => config.friends[key], on => {
+      if (on || pets(config).length > 0 || flyers() > 1) config.friends[key] = on;
+      if (on) config.companion.visible = true;
+    }));
+
+  function ground(name, id, portrait) {
+    return tile(name, portrait, () => pets(config).some(p => p.id === id), on => {
+      const list = pets(config);
+      if (on) {
+        if (list.length >= info.maxPets) list.shift();
+        list.push({ id, position: freeSpot(list), size: 1 });
+        config.companion.visible = true;
+      } else if (list.length > 1 || flyers() > 0) config.companion.pets = list.filter(p => p.id !== id); // somebody has to stay
+    });
+  }
+
+  const sizes = el("div");
+  c.append(sizes);
+  let sized = "";
+  refreshers.push(() => {
+    const who = pets(config).map(p => p.id).join(",") + flyers();
+    if (who === sized) return;
+    sized = who;
+    sizes.replaceChildren();
+    for (const spot of pets(config)) {
+      const pack = info.packs.find(p => p.id === spot.id);
+      const s = slider(sizes, (pack ? pack.name : petName(spot.id)) + " size", 1, 4, 0.25, v => `${v}×`,
+        () => pets(config).find(p => p.id === spot.id)?.size ?? 1, v => { const p = pets(config).find(p => p.id === spot.id); if (p) p.size = v; });
+      s.update();
+    }
+    if (flyers() > 0) slider(sizes, "Flyers' size", 1, 4, 0.25, v => `${v}×`, () => config.companion.size, v => config.companion.size = v).update();
+  });
+  buildArea(c);
+  c.append(note("Drag to move, click to pet, Control-click or right-click for a focus timer"));
+  toggle(c, "Extra detail when large", `Redrawn with more pixels from ${info.detailedFrom}× up`, () => config.companion.detailed, v => config.companion.detailed = v);
+  toggle(c, "Explore", "Stroll about, leap onto low windows and play together. The gecko takes the walls", () => config.companion.roam, v => config.companion.roam = v);
+
+  const more = card("pets");
+  toggle(more, "Follow the window I'm using", "Your first pet hops up onto it, if there is room above it", () => config.companion.follow, v => config.companion.follow = v);
+  slider(more, "Bedtime", 0, 30, 1, v => v === 0 ? "Never" : `${v} min`, () => config.companion.sleepyMinutes, v => config.companion.sleepyMinutes = v);
+  more.append(note("They tuck in under blankets when you've been away this long, and stretch when you're back"));
+  toggle(more, "Speech bubbles", "Hearts, notes and snowflakes instead of words", () => config.companion.emotes, v => config.companion.emotes = v);
+  toggle(more, "Throw snowballs", "Hold Control and Shift and drag from the top of the Dock. Cats, foxes and friends give chase", () => config.companion.toss, v => config.companion.toss = v);
+  const play = pill("Start play mode", () => tell("play"));
+  play.title = "Throw without holding any keys";
+  more.append(el("div", { class: "pills" }, play));
+  refreshers.push(() => play.textContent = playing ? "Stop play mode" : "Start play mode");
+  toggle(more, "Idle antics", "Now and then a yawn, a stretch or a chase. The owl hoots at midnight if sound is on", () => config.companion.antics, v => config.companion.antics = v);
+
+  const focus = card("pets");
+  focus.append(el("div", { class: "label", text: "Focus timer" }));
+  const focusText = note("Your companions get out a book or a laptop and keep you company");
+  focus.append(focusText);
+  cozy.focusText = focusText;
+  focus.append(el("div", { class: "pills" }, pill("25 min", () => tell("focus", { minutes: 25 })), pill("50 min", () => tell("focus", { minutes: 50 })), pill("Stop", () => tell("focus", { minutes: 0 }))));
+  toggle(focus, "Chime", "A few soft bells when it's time for a break", () => config.focusChime, v => config.focusChime = v);
+}
+
+function freeSpot(pets) {
+  for (const spot of [0.82, 0.7, 0.58, 0.46, 0.34]) if (!pets.some(p => Math.abs(p.position - spot) < 0.08)) return spot;
+  return 0.5;
+}
+
+/// A little map of the screen to say where the flyers should stay.
+function buildArea(c) {
+  const details = el("div");
+  c.append(details);
+  const map = el("div", { class: "map", "aria-label": "Where they stay" }), box = el("div", { class: "box" });
+  map.append(box);
+  const width = 216;
+  map.style.width = width + "px";
+  details.append(el("div", { class: "label", text: "Where they stay" }), note("Drag the box around this map of your screen"), map);
+  const place = () => {
+    const f = config.friends, h = map.clientHeight || width * 0.625;
+    box.style.width = width * f.areaSize + "px";
+    box.style.height = h * f.areaSize + "px";
+    box.style.left = Math.min(Math.max(width * f.areaX - width * f.areaSize / 2, 0), width - width * f.areaSize) + "px";
+    box.style.top = Math.min(Math.max(h * f.areaY - h * f.areaSize / 2, 0), h - h * f.areaSize) + "px";
+  };
+  const move = e => {
+    const r = map.getBoundingClientRect(), half = config.friends.areaSize / 2;
+    config.friends.areaX = Math.round(Math.min(Math.max((e.clientX - r.left) / r.width, half), 1 - half) * 1000) / 1000;
+    config.friends.areaY = Math.round(Math.min(Math.max((e.clientY - r.top) / r.height, half), 1 - half) * 1000) / 1000;
+    place();
+    edited();
+  };
+  map.addEventListener("pointerdown", e => { map.setPointerCapture(e.pointerId); dragging = true; move(e); });
+  map.addEventListener("pointermove", e => { if (map.hasPointerCapture(e.pointerId)) move(e); });
+  map.addEventListener("pointerup", () => dragging = false);
+  slider(details, "Area", 0.15, 1, 0.05, v => v >= 1 ? "All" : `${Math.round(v * 100)}%`, () => config.friends.areaSize, v => { config.friends.areaSize = v; place(); });
+  refreshers.push(() => {
+    const home = info.displays[info.home] ?? { w: 16, h: 10 };
+    map.style.height = width * home.h / home.w + "px";
+    place();
+    details.classList.toggle("hidden", !(config.friends.butterfly || config.friends.bee || config.friends.bird));
+  });
+}
+
+function buildExtras() {
+  const link = card("extras");
+  toggle(link, "Cozy window", "Link with a friend's CozyDesk: pets visit, and you can send each other a gust", () => config.link.enabled, v => { config.link.enabled = v; setTimeout(refresh); });
+  const details = el("div");
+  link.append(details);
+  const linkText = note("");
+  linkText.style.margin = "4px 0 10px";
+  cozy.linkText = linkText;
+  details.append(linkText);
+  const room = field("Room code"), name = field("Your name"), address = field("Friend's address");
+  const copy = pill("Copy", () => { post({ kind: "copy", text: config.link.room }); say(copy, "Copied!"); });
+  details.append(el("div", { class: "label", text: "Room code" }), note("You both need the same one. Share it privately: anyone who has it can join"), el("div", { class: "field" }, room, copy));
+  details.append(el("div", { class: "label", text: "Your name" }), note("What your friend sees. Leave it empty to stay \"a friend\""), el("div", { class: "field" }, name));
+  details.append(el("div", { class: "label", text: "Friend's address (optional)" }), note("Not needed on the same Wi-Fi or network. Over the internet, both install a VPN such as Tailscale and enter each other's address here"), el("div", { class: "field" }, address));
+  commit(room, () => config.link.room, v => config.link.room = v);
+  commit(name, () => config.link.name, v => config.link.name = v);
+  commit(address, () => config.link.address, v => config.link.address = v);
+  toggle(details, "Come and go by themselves", "A pet goes visiting every 10 to 25 minutes", () => config.link.visits, v => config.link.visits = v);
+  toggle(details, "Sleepovers", "Pets you send stay over until you call them back", () => config.link.sleepover, v => config.link.sleepover = v);
+
+  const postcard = el("input", { type: "text", maxlength: info.maxNote, "aria-label": "Postcard note", placeholder: "Good luck on your exam!" });
+  details.append(el("div", { class: "label", text: "Postcard" }), note(`A line of up to ${info.maxNote} letters and a little gift, for the next pet you send. It goes once`),
+    el("div", { class: "field" }, postcard));
+  commit(postcard, () => config.link.note, v => config.link.note = v);
+  const gifts = el("div", { class: "tiles" });
+  gifts.append(tile("None", el("span", { text: "–" }), () => config.link.gift === "None", () => config.link.gift = "None"));
+  for (const g of ["Coffee", "Clover", "Flower", "Umbrella"])
+    gifts.append(tile(g, picture(info.gifts[g], 27), () => config.link.gift === g, on => config.link.gift = on ? g : "None"));
+  details.append(gifts);
+
+  const visit = pill("Send a pet over", () => tell("sendVisit")), gust = pill("Send a gust", () => tell("gust"));
+  details.append(el("div", { class: "pills" }, visit, gust));
+  const look = pill("Look over", () => tell("lookOver")), fight = pill("Snowball fight", () => tell("fight")), recall = pill("Call back", () => tell("recall"));
+  look.title = "See your friend's weather and pets in a window";
+  fight.title = "Your companions face off on one of your Docks or taskbars";
+  details.append(el("div", { class: "pills" }, look, fight, recall));
+  details.append(note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need your friend to have CozyDesk 2.1 or later"));
+  refreshers.push(() => {
+    look.disabled = fight.disabled = !newer;
+    recall.disabled = !newer || !away;
+    recall.textContent = away ? `Call back from ${away}'s` : "Call back";
+  });
+  details.append(note("Messages are encrypted and go straight to your friend, with no server. macOS asks once whether CozyDesk may use your local network: allow it."));
+  refreshers.push(() => { details.classList.toggle("hidden", !config.link.enabled); visit.disabled = gust.disabled = friends === 0; });
+
+  function field(label) { return el("input", { type: "text", maxlength: 80, "aria-label": label }); }
+  // Saved on Enter or on leaving the box, not on every letter: each new room code means starting the link again.
+  function commit(box, get, set) {
+    const save = () => { if (box.value.trim() === get()) return; set(box.value.trim()); edited(); };
+    box.addEventListener("blur", save);
+    box.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+    refreshers.push(() => { if (document.activeElement !== box) box.value = get(); });
+  }
+
+  const visitors = card("extras");
+  toggle(visitors, "Seasonal visitors", "Animals that suit the weather fly over or wander past", () => config.visitors.enabled, v => config.visitors.enabled = v);
+  slider(visitors, "Their size", 0.5, 3, 0.1, v => `${v.toFixed(1)}×`, () => config.visitors.size, v => config.visitors.size = v);
+  slider(visitors, "Group size", 1, info.maxGroup, 1, v => v === 1 ? "One" : `Up to ${v}`, () => config.visitors.group, v => config.visitors.group = v);
+  slider(visitors, "How often", 1, 30, 1, v => `${v} min`, () => config.visitors.minutes, v => config.visitors.minutes = v);
+  visitors.append(el("div", { class: "pills" }, pill("Call some over", () => tell("visit"))));
+
+  const art = card("extras");
+  art.append(el("div", { class: "label", text: "Your own art" }));
+  art.append(note(info.packs.length === 0 ? "Add companions, visitors and particles from a picture and a small text file. The folder has examples to copy."
+    : info.packs.length === 1 ? `1 pack loaded: ${info.packs[0].name}` : `${info.packs.length} packs loaded`));
+  art.append(el("div", { class: "pills" }, pill("Open folder", () => tell("openPacks")), pill("Reload", () => tell("reloadPacks"))));
+
+  const sound = card("extras");
+  toggle(sound, "Ambient sound", "Synthesized live, no audio files", () => !config.sound.muted, v => config.sound.muted = !v);
+  slider(sound, "Volume", 0, 100, 1, v => `${v}%`, () => config.sound.volume, v => config.sound.volume = v);
+  slider(sound, "Soft rain", 0, 100, 1, v => `${v}%`, () => config.sound.rain, v => config.sound.rain = v);
+  slider(sound, "Fireplace", 0, 100, 1, v => `${v}%`, () => config.sound.fire, v => config.sound.fire = v);
+  slider(sound, "Gentle wind", 0, 100, 1, v => `${v}%`, () => config.sound.wind, v => config.sound.wind = v);
+}
+
+function buildSystem() {
+  if (info.displays.length > 1) buildScreens(card("system"));
+  const frames = card("system");
+  frames.append(el("div", { class: "label", text: "Frame rate" }));
+  const modes = el("div", { class: "segments" });
+  for (const [mode, text] of [["Eco", "Cozy Eco · 24"], ["Balanced", "Balanced · 30"], ["Smooth", "Smooth · 60"]]) {
+    const b = el("button", { text, onclick: () => { config.frameMode = mode; edited(); refresh(); } });
+    refreshers.push(() => b.classList.toggle("on", config.frameMode === mode));
+    modes.append(b);
+  }
+  frames.append(modes);
+
+  const calm = card("system");
+  toggle(calm, "Reading bubble", "Nothing drifts across the space around your mouse pointer", () => config.readingBubble, v => config.readingBubble = v);
+  toggle(calm, "Hide from screenshots", "Asks macOS to leave CozyDesk out of screenshots and recordings. Many recording and meeting apps on macOS 15 and later show it anyway", () => config.hideFromCapture, v => config.hideFromCapture = v);
+
+  const pause = card("system");
+  toggle(pause, "Pause for full-screen apps", "Films and games in full screen get the screen to themselves", () => config.pauseOnFullscreen, v => config.pauseOnFullscreen = v);
+  toggle(pause, "Pause in Low Power Mode", null, () => config.pauseOnBatterySaver, v => config.pauseOnBatterySaver = v);
+  slider(pause, "Pause on battery below", 0, 100, 5, v => v === 0 ? "Never" : `${v}%`, () => config.batteryThreshold, v => config.batteryThreshold = v);
+
+  const updates = card("system");
+  const check = pill("Check for updates", () => { check.disabled = true; status.textContent = "Checking…"; post({ kind: "checkUpdate" }); });
+  row(updates, "Version", null, check);
+  const status = note(`You have CozyDesk ${info.version}`);
+  const headline = el("div", { class: "label" });
+  const banner = el("div", { class: "banner hidden" }, headline, note("Open the disk image once it has downloaded and drag CozyDesk to Applications again. Your settings are kept."));
+  let latest = null;
+  banner.append(el("div", { class: "pills" }, pill("Download", () => post({ kind: "open", url: latest?.download || latest?.page })), pill("What's new", () => post({ kind: "open", url: latest?.page }))));
+  updates.append(status, banner);
+  cozy.update = answer => {
+    latest = answer;
+    check.disabled = false;
+    banner.classList.toggle("hidden", !answer?.newer);
+    headline.textContent = `CozyDesk ${answer?.version} is out`;
+    status.textContent = answer === null ? "Couldn't reach GitHub. Try again in a little while." : answer.newer ? `You have CozyDesk ${info.version}` : `You have the latest version, ${info.version}`;
+  };
+
+  const general = card("system");
+  toggle(general, "Open at login", "macOS lists CozyDesk under Login Items in System Settings", () => config.startWithWindows, v => config.startWithWindows = v);
+  const key = el("button", { class: "pill", title: "Click, then press a new shortcut" });
+  key.addEventListener("click", () => { capturing = true; key.textContent = "Press keys…"; key.focus(); });
+  key.addEventListener("blur", () => { capturing = false; refresh(); });
+  key.addEventListener("keydown", e => {
+    if (!capturing) return;
+    e.preventDefault();
+    if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
+    if (e.key !== "Escape") {
+      const m = /^(Key([A-Z])|Digit([0-9])|(F[0-9]{1,2}))$/.exec(e.code);
+      const name = m ? (m[2] ?? m[3] ?? m[4]) : null;
+      if (!name || !(e.ctrlKey || e.altKey || e.metaKey)) { key.textContent = name ? "Add ⌃, ⌥ or ⌘" : "Use a letter, digit or F-key"; return; }
+      config.hotkey = (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + (e.metaKey ? "Win+" : "") + name;
+      hotkeyOk = true;
+      edited();
+    }
+    capturing = false;
+    refresh();
+  });
+  refreshers.push(() => { if (!capturing) key.textContent = symbols(config.hotkey) + (hotkeyOk ? "" : " (in use)"); });
+  row(general, "On/off shortcut", null, key);
+  const quit = pill("Quit CozyDesk", () => tell("quit"));
+  general.append(el("div", { class: "pills" }, quit));
+}
+
+/// "Ctrl+Alt+C" as a Mac shows it: ⌃⌥C.
+function symbols(text) {
+  const parts = text.split("+").map(p => p.trim().toLowerCase());
+  return (parts.includes("ctrl") ? "⌃" : "") + (parts.includes("alt") ? "⌥" : "") + (parts.includes("shift") ? "⇧" : "") + (parts.includes("win") ? "⌘" : "")
+    + text.split("+").pop().trim().toUpperCase();
+}
+
+/// A small map of the connected screens, laid out as they are in System Settings.
+function buildScreens(c) {
+  const displays = info.displays;
+  c.append(el("div", { class: "label", text: "Screen" }), note("Where the weather and companions appear"));
+  const left = Math.min(...displays.map(d => d.x)), top = Math.min(...displays.map(d => d.y));
+  const width = Math.max(...displays.map(d => d.x + d.w)) - left, height = Math.max(...displays.map(d => d.y + d.h)) - top;
+  const scale = Math.min(330 / width, 92 / height);
+  const map = el("div", { class: "screens" });
+  map.style.width = width * scale + "px";
+  map.style.height = height * scale + "px";
+  displays.forEach((d, i) => {
+    const b = el("button", { title: d.name, text: d.primary ? `${d.name}\nmain` : d.name });
+    Object.assign(b.style, { left: (d.x - left) * scale + "px", top: (d.y - top) * scale + "px", width: d.w * scale - 2 + "px", height: d.h * scale - 2 + "px" });
+    b.addEventListener("click", () => { config.monitor = d.primary ? "" : d.id; edited(); setTimeout(() => post({ kind: "do", what: "reloadPacks" }), 100); });
+    refreshers.push(() => b.classList.toggle("on", displays.indexOf(displays.find(x => config.monitor ? x.id === config.monitor : x.primary)) === i));
+    map.append(b);
+  });
+  c.append(map);
+  toggle(c, "Show on all screens", "Companions stay on the chosen screen", () => config.allMonitors, v => config.allMonitors = v);
+  displays.forEach((d, i) => {
+    if (d.primary && !config.monitor || d.id === config.monitor) return;
+    const choose = el("select", { "aria-label": d.name });
+    const options = [["Nothing", { monitor: d.id, on: false, name: "", scene: null }], ["Same as main", { monitor: d.id, on: true, name: "", scene: null }],
+      ...info.presets.concat(config.customPresets).map(p => [p.name, { monitor: d.id, on: true, name: p.name, scene: { ...p.scene, particles: "" } }])];
+    for (const [label] of options) choose.append(el("option", { text: label, value: label }));
+    choose.addEventListener("change", () => {
+      config.screens = config.screens.filter(s => s.monitor.toLowerCase() !== d.id.toLowerCase());
+      config.screens.push(options.find(o => o[0] === choose.value)[1]);
+      edited();
+    });
+    refreshers.push(() => {
+      const own = config.screens.find(s => s.monitor.toLowerCase() === d.id.toLowerCase());
+      choose.value = !own ? (config.allMonitors ? "Same as main" : "Nothing") : !own.on ? "Nothing" : !own.scene ? "Same as main" : own.name || "Same as main";
+    });
+    row(c, d.name, `Screen ${i + 1}`, choose);
+  });
+}
+
+function buildPresets() {
+  if (naming) return;
+  const bar = $("presets");
+  bar.replaceChildren();
+  bar.append(el("button", { class: "chip", text: "+ Save", title: "Save the current look as a preset", onclick: namePreset }));
+  const copy = el("button", { class: "chip", text: "Copy code", title: "Copy this look and your companions as a short code to share" });
+  copy.addEventListener("click", () => { post({ kind: "copyCode" }); say(copy, "Copied!"); });
+  const paste = el("button", { class: "chip", text: "Paste code", title: "Use a cozy:// code you have copied" });
+  paste.addEventListener("click", () => { cozy.pasteButton = paste; post({ kind: "pasteCode" }); });
+  bar.append(copy, paste);
+  for (const preset of info.presets.concat(config.customPresets)) {
+    const custom = config.customPresets.includes(preset);
+    const chip = el("button", { class: "chip", "data-preset": JSON.stringify(preset.scene) }, preset.name);
+    chip.addEventListener("click", e => {
+      if (e.target.classList.contains("x")) {
+        config.customPresets = config.customPresets.filter(p => p !== preset);
+        edited();
+        buildPresets();
+        return;
+      }
+      config.scene = { ...defaults, ...preset.scene };
+      config.localWeather.enabled = false;
+      config.enabled = true;
+      edited();
+      refresh();
+    });
+    if (custom) { chip.append(el("span", { class: "x", text: "✕", title: "Delete this preset" })); }
+    bar.append(chip);
+  }
+  refreshHeader();
+}
+
+function namePreset() {
+  naming = true;
+  const bar = $("presets"), box = el("input", { type: "text", maxlength: 24, "aria-label": "Preset name", placeholder: "Name it" });
+  const holder = el("span", { class: "chip on" }, box);
+  bar.firstChild.replaceWith(holder);
+  box.focus();
+  let done = false;
+  const finish = keep => {
+    if (done) return;
+    done = true;
+    naming = false;
+    const name = box.value.trim();
+    if (keep && name) {
+      config.customPresets = config.customPresets.filter(p => p.name.toLowerCase() !== name.toLowerCase());
+      config.customPresets.push({ name, scene: { ...config.scene } });
+      edited();
+    }
+    buildPresets();
+  };
+  box.addEventListener("keydown", e => { if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); });
+  box.addEventListener("blur", () => finish(true));
+}
+
+// ---------------------------------------------------------------- what CozyDesk tells the page
+
+const cozy = window.cozy = {
+  /// Pictures, presets and screens: once, and again after packs are reloaded.
+  start(i) { info = i; if (config) { build(); refresh(); } },
+  status(s) {
+    hotkeyOk = s.hotkeyOk;
+    playing = s.play;
+    friends = s.friends;
+    const changedLink = s.newer !== newer || s.away !== away;
+    newer = s.newer;
+    away = s.away;
+    const changed = !shown || s.scene.weather !== shown.weather || s.falling !== falling;
+    shown = s.scene;
+    falling = s.falling;
+    const running = s.state === "Running";
+    $("state").textContent = running && s.local ? s.local : running ? `${s.particles.toLocaleString()} particles drifting by` : s.state === "Off" ? `Off. Press ${symbols(s.config.hotkey)} to switch on` : s.state;
+    $("dot").classList.toggle("on", running);
+    $("badge").textContent = `${Math.round(s.fps)} FPS · ${Math.round(s.ramMb)} MB · ${s.cpuPercent.toFixed(1)}% CPU`;
+    if (cozy.focusText) cozy.focusText.textContent = s.focus || "Your companions get out a book or a laptop and keep you company";
+    if (cozy.linkText) cozy.linkText.textContent = s.link;
+    // Don't fight the user: their unsent or in-progress edits win.
+    const first = !config;
+    if (first || (!pushTimer && !dragging && !naming && !capturing && JSON.stringify(s.config) !== JSON.stringify(config))) {
+      config = s.config;
+      if (first && info) build();
+      refresh();
+    } else if (changed || changedLink) refresh();
+  },
+  pasted(ok) { if (cozy.pasteButton) say(cozy.pasteButton, ok ? "Pasted!" : "No cozy:// code"); },
+  places() {}, update() {},
+};
+
+$("master").addEventListener("change", () => { config.enabled = $("master").checked; edited(); });
+$("theme").addEventListener("click", () => { config.theme = config.theme === "WarmEspresso" ? "FrostedMorning" : "WarmEspresso"; edited(); refresh(); });
+$("sweep").addEventListener("click", () => tell("sweep"));
+for (const tab of document.querySelectorAll("nav button"))
+  tab.addEventListener("click", () => {
+    for (const t of document.querySelectorAll("nav button")) t.classList.toggle("on", t === tab);
+    for (const p of document.querySelectorAll(".page")) p.classList.toggle("on", p.id === tab.dataset.page);
+    window.scrollTo(0, 0);
+  });
+
+if (bridge) post({ kind: "ready" });
+else window.dispatchEvent(new Event("cozy-preview")); // opened by itself: preview.js fills in made-up values
+</script>
+</body>
+</html>

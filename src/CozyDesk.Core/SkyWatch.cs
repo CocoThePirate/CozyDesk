@@ -1,10 +1,9 @@
 using System.Net.Http;
-using CozyDesk.Core;
 
-namespace CozyDesk.Engine;
+namespace CozyDesk.Core;
 
 /// <summary>Asks Open-Meteo about the sky every 15 minutes, and only while it is wanted. Sends nothing but rounded coordinates.</summary>
-sealed class SkyWatch
+public sealed class SkyWatch
 {
     const double Interval = 15 * 60, RetryAfter = 2 * 60, StaleAfter = 3 * 3600;
 

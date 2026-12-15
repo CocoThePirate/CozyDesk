@@ -7,13 +7,14 @@ public sealed class ConfigStore(string directory)
     public string Directory { get; } = directory;
     public string FilePath { get; } = Path.Combine(directory, "config.json");
 
-    /// <summary>%APPDATA%\CozyDesk, or COZYDESK_HOME when set (portable installs and testing).</summary>
+    /// <summary>%APPDATA%\CozyDesk on Windows, ~/Library/Application Support/CozyDesk on a Mac, or COZYDESK_HOME when set (portable installs and testing).</summary>
     public static ConfigStore Default()
     {
         var home = Environment.GetEnvironmentVariable("COZYDESK_HOME");
-        return new(string.IsNullOrWhiteSpace(home)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CozyDesk")
-            : home);
+        if (!string.IsNullOrWhiteSpace(home)) return new(home);
+        return new(OperatingSystem.IsMacOS()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "CozyDesk")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CozyDesk"));
     }
 
     /// <summary>Never throws for bad content: an unreadable file is set aside and defaults are used.</summary>

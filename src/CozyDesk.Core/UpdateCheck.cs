@@ -12,7 +12,8 @@ public static class UpdateCheck
     const string Home = "https://github.com/CocoThePirate/CozyDesk/";
 
     /// <summary>Returns null when the answer makes no sense. Links are only accepted if they lead to this project.</summary>
-    public static Release? Parse(string json)
+    /// <param name="download">The ending of the download wanted: the Windows installer, or the Mac's disk image.</param>
+    public static Release? Parse(string json, string download = ".msi")
     {
         try
         {
@@ -23,7 +24,7 @@ public static class UpdateCheck
             if (!page.StartsWith(Home, StringComparison.Ordinal)) return null;
             foreach (var asset in root.GetProperty("assets").EnumerateArray())
                 if (asset.GetProperty("browser_download_url").GetString() is { } url && url.StartsWith(Home, StringComparison.Ordinal)
-                    && url.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) installer = url;
+                    && url.EndsWith(download, StringComparison.OrdinalIgnoreCase)) installer = url;
             return new(Trim(version), page, installer);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }

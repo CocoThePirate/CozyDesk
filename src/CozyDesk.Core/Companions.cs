@@ -1,14 +1,32 @@
-using CozyDesk.Core;
+namespace CozyDesk.Core;
 
-namespace CozyDesk.Engine;
+/// <summary>Where one companion, or a speech bubble, is shown: a small window that reports the mouse. Each system has its own.</summary>
+public interface IPetView : IDisposable
+{
+    Action? Clicked { get; set; }
+    Action? Grabbed { get; set; }
+    Action? Released { get; set; }
+    Action? MenuAsked { get; set; }
+    Action? Hovered { get; set; }
+    /// <summary>How far the mouse has moved since the press.</summary>
+    Action<int, int>? Dragged { get; set; }
+    /// <summary>0 (gone) to 255 (solid), for fading everything out together.</summary>
+    byte Alpha { set; }
+    /// <summary>Leaves the window out of screenshots, recordings and shared screens, where the system allows it.</summary>
+    bool Secret { set; }
+    void Show(bool visible);
+    /// <summary>Puts a picture on the screen with its feet at a point, in the pixels the companions were placed in.</summary>
+    /// <param name="turn">Quarter turns anticlockwise: which edge of the screen the feet are on.</param>
+    void Present(ReadOnlySpan<uint> art, int columns, int rows, int pixel, int feetX, int feetY, bool mirrored, int turn);
+}
 
 /// <summary>Joins the <see cref="Troupe"/>, which decides where everyone is, to a window and a picture for each of them.</summary>
-sealed class Companions : IDisposable
+public sealed class Companions : IDisposable
 {
     /// <summary>What belongs to one companion besides its place in the troupe.</summary>
-    sealed class Seat(uint seed)
+    sealed class Seat(uint seed, IPetView window)
     {
-        public readonly PetWindow Window = new();
+        public readonly IPetView Window = window;
         public readonly IdleActs Acts = new(seed);
         public Pet? Pet;
         public CompanionKind Kind;
@@ -18,9 +36,13 @@ sealed class Companions : IDisposable
         public bool Detailed;
         public float PettedAt = -1000, HoverUntil = -1, TrickAt = float.NaN, TrickFrom;
         public string? Trick;
-        public PetWindow? Bubble;
+        public IPetView? Bubble;
         public Emote Emote;
         public float EmoteAt = -100;
+        /// <summary>A postcard shown over this one's head until then, in clock ticks.</summary>
+        public Postcard Card;
+        public string CardFrom = "";
+        public float CardAt = -100, CardUntil = -100;
         public float GrabX, GrabY;
         /// <summary>What the current picture was drawn from, so moving about does not mean drawing again.</summary>
         public (PetLook, IdleAct, int) Drawn;
@@ -52,13 +74,23 @@ sealed class Companions : IDisposable
     public FocusTimer Focus { get; } = new();
     public double Now { get; set; }
 
-    public Companions()
+    readonly Func<IPetView> _newView;
+
+    /// <param name="newView">Makes a window for a companion or a speech bubble.</param>
+    public Companions(Func<IPetView> newView)
     {
+        _newView = newView;
         for (int i = 0; i < _seats.Length; i++)
         {
-            var seat = _seats[i] = new((uint)(Environment.TickCount + i * 7919) | 1);
+            var seat = _seats[i] = new((uint)(Environment.TickCount + i * 7919) | 1, newView());
             var w = seat.Window;
-            w.Clicked = () => { if (seat.Pet is not null) { seat.PettedAt = _clock + 1; seat.HoverUntil = _clock + 12; Say(seat, Emote.Heart); } };
+            w.Clicked = () =>
+            {
+                if (seat.Pet is null) return;
+                (seat.PettedAt, seat.HoverUntil) = (_clock + 1, _clock + 12);
+                if (!seat.Card.IsEmpty) (seat.CardAt, seat.CardUntil) = (_clock, _clock + 8 * CompanionArt.TicksPerSecond); // read it again
+                else Say(seat, Emote.Heart);
+            };
             w.Hovered = () => seat.HoverUntil = _clock + 9;
             w.Grabbed = () => { if (seat.Pet is { } p) { (seat.GrabX, seat.GrabY) = (p.X, p.Side == Side.Ceiling ? p.Y + p.Tall : p.Y); _troupe.Grab(p); } };
             w.Dragged = (dx, dy) => { if (seat.Pet is { } p) { _troupe.Carry(p, seat.GrabX + dx, seat.GrabY + dy, Stage()); Draw(seat, _last); } };
@@ -68,11 +100,57 @@ sealed class Companions : IDisposable
                 _troupe.Release(p, Stage());
                 if (!p.Guest) Moved?.Invoke(p.Id, Troupe.HomeOf(p, _monitor.Width, p.Body));
             };
-            w.MenuAsked = () => { if (seat.Pet is { Guest: false } p) MenuAsked?.Invoke(p.Id); };
+            w.MenuAsked = () => { if (seat.Pet is { } p) MenuAsked?.Invoke(p.Guest ? GuestPrefix + p.Id : p.Id); };
         }
     }
 
+    /// <summary>What <see cref="MenuAsked"/> puts before a guest's name.</summary>
+    public const string GuestPrefix = "guest:";
+
     public bool Visible => _visible && _troupe.Pets.Count > 0;
+
+    /// <summary>Everyone steps out of sight, for a snowball fight drawn by the engine instead.</summary>
+    public bool Hidden
+    {
+        get => _hidden;
+        set { _hidden = value; Show(_visible); }
+    }
+    bool _hidden;
+
+    /// <summary>Everyone here, in screen pixels, for describing this desktop to a friend.</summary>
+    public IEnumerable<(CompanionKind Kind, float X, float Y, Pose Pose, bool Right, Side Side, float Size, bool Guest, bool Blanket)> Everyone()
+    {
+        if (!Visible) yield break;
+        foreach (var seat in _seats)
+            if (seat.Pet is { Away: false } p)
+                yield return (seat.Pack is null ? seat.Kind : CompanionKind.Cat, _monitor.Left + p.X, _monitor.Top + p.Y, p.Pose, p.FacesRight, p.Side, p.Size, p.Guest, p.Blanket);
+    }
+
+    /// <summary>Who would go into a snowball fight from here: the first companion, as a kind and size.</summary>
+    public (CompanionKind Kind, float Size)? Champion()
+    {
+        foreach (var seat in _seats) if (seat.Pet is { Guest: false, Away: false } p && seat.Pack is null) return (seat.Kind, p.Size);
+        // Everyone is out: the one visiting the friend fights for us, over there.
+        foreach (var seat in _seats) if (seat.Pet is { Guest: false } p && seat.Pack is null) return (seat.Kind, p.Size);
+        return null;
+    }
+
+    /// <summary>The visiting companion, as a kind and size, for a fight with its owner.</summary>
+    public (CompanionKind Kind, float Size)? Guest() => _troupe.GuestHere is { } g && Enum.TryParse<CompanionKind>(g.Id, out var kind) ? (kind, g.Size) : null;
+
+    /// <summary>Shows a postcard over a companion: the guest, or the one who has just come home.</summary>
+    public void ShowCard(bool guest, Postcard card, string from)
+    {
+        if (card.IsEmpty) return;
+        foreach (var seat in _seats)
+            if (seat.Pet is { } p && p.Guest == guest && (guest || p.Id == _traveller?.Id || _traveller is null))
+            {
+                (seat.Card, seat.CardFrom, seat.CardAt, seat.CardUntil) = (card, from, _clock + 3 * CompanionArt.TicksPerSecond, _clock + 13 * CompanionArt.TicksPerSecond);
+                return;
+            }
+    }
+
+    public void SendGuestHome() => _troupe.SendGuestHome(Stage());
 
     /// <summary>Middle of the first companion on the taskbar, in screen pixels from the left of its monitor, or NaN.</summary>
     public float GreetingSpot
@@ -105,9 +183,10 @@ sealed class Companions : IDisposable
         _ledgeCount = ledges.Count;
     }
 
-    public void Place(RectI monitor, int ground, float scale, Companion options)
+    /// <param name="sameScreen">The stretch they live on has only grown or shrunk, as the Mac's Dock does: everyone stays put.</param>
+    public void Place(RectI monitor, int ground, float scale, Companion options, bool sameScreen = false)
     {
-        bool elsewhere = monitor != _monitor || scale != _scale;
+        bool elsewhere = scale != _scale || !sameScreen && monitor != _monitor;
         (_monitor, _ground, _scale, _roam, _options) = (monitor, ground - monitor.Top, scale, options.Roam, options);
         (_body, _tall) = (CompanionArt.Width * 3 * scale, CompanionArt.Height * 3 * scale);
 
@@ -147,7 +226,7 @@ sealed class Companions : IDisposable
             seat.Drawn = default; // once a second at most, in case the settings changed the picture
             if (columns != seat.Columns || rows != seat.Rows)
                 (seat.Columns, seat.Rows, seat.Art, seat.Scratch) = (columns, rows, new uint[columns * rows], new uint[columns * rows]);
-            seat.Window.Show(_visible && !seat.Pet.Away);
+            seat.Window.Show(_visible && !_hidden && !seat.Pet.Away);
         }
     }
 
@@ -156,8 +235,8 @@ sealed class Companions : IDisposable
         _visible = visible;
         foreach (var seat in _seats)
         {
-            seat.Window.Show(visible && seat.Pet is { Away: false });
-            if (!visible) seat.Bubble?.Show(false);
+            seat.Window.Show(visible && !_hidden && seat.Pet is { Away: false });
+            if (!visible || _hidden) seat.Bubble?.Show(false);
         }
     }
 
@@ -193,28 +272,43 @@ sealed class Companions : IDisposable
 
     void DrawBubble(Seat seat, float feetX, float feetY)
     {
+        int pixel = Math.Max(1, (int)MathF.Round(3 * _scale));
+        bool upright = _visible && !_hidden && seat.Pet is { Side: Side.Floor, Away: false };
+        // Just above the top of whoever is speaking, which for the low ones is not the top of their window.
+        int first = 0;
+        while (first < seat.Art.Length && seat.Art[first] >> 24 < 200) first++;
+        float head = (seat.Rows - first / Math.Max(1, seat.Columns)) * seat.Pixel;
+
+        if (!seat.Card.IsEmpty && _clock >= seat.CardAt && _clock < seat.CardUntil && upright)
+        {
+            var card = PostcardArt.Compose(seat.Card, seat.CardFrom, (_clock - seat.CardAt) / CompanionArt.TicksPerSecond, out int cw, out int ch);
+            Bubble(seat).Present(card, cw, ch, pixel, _monitor.Left + (int)Math.Clamp(feetX, cw * pixel / 2f, _monitor.Width - cw * pixel / 2f),
+                _monitor.Top + (int)Math.Max(ch * pixel, feetY - head - pixel), false, 0);
+            return;
+        }
         float age = (_clock - seat.EmoteAt) / CompanionArt.TicksPerSecond;
-        bool talking = seat.Emote != Emote.None && age is >= 0 and < 2.6f && _visible && seat.Pet is { Side: Side.Floor, Away: false };
+        bool talking = seat.Emote != Emote.None && age is >= 0 and < 2.6f && upright;
         if (!talking)
         {
             if (age >= 2.6f) seat.Emote = Emote.None;
             seat.Bubble?.Show(false);
             return;
         }
+        EmoteArt.Compose(_bubble, seat.Emote, age);
+        var bubble = Bubble(seat);
+        float x = Math.Clamp(feetX, EmoteArt.Width * pixel / 2f, _monitor.Width - EmoteArt.Width * pixel / 2f);
+        bubble.Present(_bubble, EmoteArt.Width, EmoteArt.Height, pixel, _monitor.Left + (int)x, _monitor.Top + (int)Math.Max(EmoteArt.Height * pixel, feetY - head - pixel), false, 0);
+    }
+
+    IPetView Bubble(Seat seat)
+    {
         if (seat.Bubble is null)
         {
-            seat.Bubble = new();
+            seat.Bubble = _newView();
             (seat.Bubble.Alpha, seat.Bubble.Secret) = (_alpha, _secret);
         }
         seat.Bubble.Show(true);
-        EmoteArt.Compose(_bubble, seat.Emote, age);
-        int pixel = Math.Max(1, (int)MathF.Round(3 * _scale));
-        // Just above the top of whoever is speaking, which for the low ones is not the top of their window.
-        int first = 0;
-        while (first < seat.Art.Length && seat.Art[first] >> 24 < 200) first++;
-        float head = (seat.Rows - first / Math.Max(1, seat.Columns)) * seat.Pixel;
-        float x = Math.Clamp(feetX, EmoteArt.Width * pixel / 2f, _monitor.Width - EmoteArt.Width * pixel / 2f);
-        seat.Bubble.Present(_bubble, EmoteArt.Width, EmoteArt.Height, pixel, _monitor.Left + (int)x, _monitor.Top + (int)Math.Max(EmoteArt.Height * pixel, feetY - head - pixel), false, 0);
+        return seat.Bubble;
     }
 
     // ---------------------------------------------------------------- fetch and visits
@@ -243,8 +337,15 @@ sealed class Companions : IDisposable
     public void SendAway(CompanionKind kind)
     {
         _traveller = _troupe.Pets.FirstOrDefault(p => !p.Guest && p.Id == kind.ToString()) ?? _troupe.Traveller();
-        if (_traveller is not null) _troupe.Depart(_traveller, Stage());
+        if (_traveller is null) return;
+        TravellerWentRight = _traveller.X > _monitor.Width / 2f;
+        _troupe.Depart(_traveller, Stage());
     }
+
+    /// <summary>Which side of the screen the traveller left by, for the buttons that wait there.</summary>
+    public bool TravellerWentRight { get; private set; }
+    /// <summary>The traveller's kind, while one is away.</summary>
+    public CompanionKind? TravellerKind => _traveller is { } t && Enum.TryParse<CompanionKind>(t.Id, out var k) ? k : null;
 
     /// <summary>True once the traveller is off the screen.</summary>
     public bool HasLeft => _traveller is null or { Away: true };
@@ -256,9 +357,9 @@ sealed class Companions : IDisposable
     }
 
     /// <summary>A friend's companion comes in, and everyone says hello.</summary>
-    public bool Welcome(CompanionKind kind, float size)
+    public bool Welcome(CompanionKind kind, float size, bool sleepover = false)
     {
-        if (!Visible || !_troupe.Welcome(kind, size, Stage())) return false;
+        if (!Visible || !_troupe.Welcome(kind, size, Stage(), sleepover)) return false;
         Place(_monitor, _monitor.Top + (int)_ground, _scale, _options); // find them a seat
         foreach (var seat in _seats) if (seat.Pet is { Guest: true }) Say(seat, Emote.Letter, 2.5f); else if (seat.Pet is not null) Say(seat, Emote.Wave, 4);
         return true;
@@ -292,7 +393,7 @@ sealed class Companions : IDisposable
         foreach (var seat in _seats)
         {
             if (seat.Pet is null) continue;
-            seat.Window.Show(_visible && !seat.Pet.Away);
+            seat.Window.Show(_visible && !_hidden && !seat.Pet.Away);
             if (!seat.Pet.Away) Draw(seat, _last);
             else seat.Bubble?.Show(false);
         }

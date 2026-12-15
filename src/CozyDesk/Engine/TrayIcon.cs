@@ -121,7 +121,8 @@ sealed unsafe class TrayIcon : IDisposable
     }
 
     /// <summary>The menu on a companion, with the focus timer first.</summary>
-    public PetChoice ShowPetMenu(FocusTimer focus, double now, bool several, bool playing, string? friend)
+    /// <param name="newer">The friend has the newer CozyDesk, which can have sleepovers, look-overs and snowball fights.</param>
+    public PetChoice ShowPetMenu(FocusTimer focus, double now, bool several, bool playing, string? friend, bool newer = false)
     {
         nint menu = CreatePopupMenu();
         if (focus.State != FocusState.Off)
@@ -144,6 +145,12 @@ sealed unsafe class TrayIcon : IDisposable
         {
             string name = friend.Replace("&", "&&");
             AppendMenuW(menu, 0, (nint)PetChoice.Visit, $"Visit {name}");
+            if (newer)
+            {
+                AppendMenuW(menu, 0, (nint)PetChoice.Sleepover, $"Sleep over at {name}'s");
+                AppendMenuW(menu, 0, (nint)PetChoice.Fight, $"Snowball fight with {name}");
+                AppendMenuW(menu, 0, (nint)PetChoice.LookOver, $"Look over at {name}'s desk");
+            }
             AppendMenuW(menu, 0, (nint)PetChoice.Gust, $"Send a gust to {name}");
         }
         AppendMenuW(menu, 0x800, 0, null);
@@ -157,6 +164,27 @@ sealed unsafe class TrayIcon : IDisposable
         return (PetChoice)id;
     }
 
+    /// <summary>The menu on a friend's companion who is visiting.</summary>
+    public PetChoice ShowGuestMenu(string friend, bool newer)
+    {
+        nint menu = CreatePopupMenu();
+        string name = friend.Replace("&", "&&");
+        AppendMenuW(menu, 1 /* GRAYED */, 0, $"Visiting from {name}'s");
+        AppendMenuW(menu, 0x800, 0, null);
+        if (newer)
+        {
+            AppendMenuW(menu, 0, (nint)PetChoice.Fight, "Snowball fight!");
+            AppendMenuW(menu, 0, (nint)PetChoice.LookOver, $"Look over at {name}'s desk");
+        }
+        AppendMenuW(menu, 0, (nint)PetChoice.SendHome, "Send home");
+        POINT p;
+        GetCursorPos(&p);
+        SetForegroundWindow(_hwnd);
+        int id = TrackPopupMenuEx(menu, 0x100 | 0x80 | 2 | 0x20, p.X, p.Y, _hwnd, 0);
+        DestroyMenu(menu);
+        return (PetChoice)id;
+    }
+
     public void Dispose()
     {
         NOTIFYICONDATA d = Data();
@@ -164,6 +192,6 @@ sealed unsafe class TrayIcon : IDisposable
     }
 }
 
-enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open, PlayMode, Visit, Gust }
+enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open, PlayMode, Visit, Gust, Sleepover, Fight, LookOver, SendHome }
 
 enum MenuResult { None, Changed, Sweep, Play, Open, Quit }

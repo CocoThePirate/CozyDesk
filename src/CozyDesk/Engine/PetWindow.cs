@@ -8,7 +8,7 @@ namespace CozyDesk.Engine;
 /// One companion's window. It is separate from the overlay because it must accept the mouse; transparent pixels still
 /// click through, courtesy of per-pixel alpha. It knows nothing about pets: it shows pixels and reports the mouse.
 /// </summary>
-sealed unsafe class PetWindow : IDisposable
+sealed unsafe class PetWindow : IPetView
 {
     const string ClassNameText = "CozyDesk.Companion";
     const int DragThreshold = 4;
@@ -24,9 +24,12 @@ sealed unsafe class PetWindow : IDisposable
     byte _alpha = 255;
     POINT _at, _pressedAt;
 
-    public Action? Clicked, Grabbed, Released, MenuAsked, Hovered;
-    /// <summary>How far the mouse has moved since the press.</summary>
-    public Action<int, int>? Dragged;
+    public Action? Clicked { get; set; }
+    public Action? Grabbed { get; set; }
+    public Action? Released { get; set; }
+    public Action? MenuAsked { get; set; }
+    public Action? Hovered { get; set; }
+    public Action<int, int>? Dragged { get; set; }
     public bool Visible { get; private set; }
 
     public PetWindow()

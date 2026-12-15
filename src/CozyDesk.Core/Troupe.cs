@@ -700,12 +700,13 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
     }
 
     /// <summary>A friend's companion comes in from the side. False when there is already one here.</summary>
-    public bool Welcome(CompanionKind kind, float size, in Stage s)
+    /// <param name="sleepover">Stays until sent home, rather than for a minute or so.</param>
+    public bool Welcome(CompanionKind kind, float size, in Stage s, bool sleepover = false)
     {
         foreach (var p in _pets) if (p.Guest) return false;
         var can = Talents.Of(kind);
         bool right = Next() < 0.5f;
-        var guest = new Pet { Id = kind.ToString(), Can = can, Size = size, Guest = true, Body = s.Body * size, Tall = s.Tall * size, _placed = true, _stay = Range(50, 90) };
+        var guest = new Pet { Id = kind.ToString(), Can = can, Size = size, Guest = true, Body = s.Body * size, Tall = s.Tall * size, _placed = true, _stay = sleepover ? float.PositiveInfinity : Range(50, 90) };
         (guest.X, guest.Y) = (right ? s.Width + guest.Body : -guest.Body, s.Ground);
         _pets.Add(guest);
         // Go and stand next to somebody, or find a nice spot alone.
@@ -716,6 +717,12 @@ public sealed class Troupe(uint seed = 0x9D2C5680)
     }
 
     public Pet? GuestHere => _pets.Find(p => p.Guest);
+
+    /// <summary>The guest heads off home now, by the nearer side.</summary>
+    public void SendGuestHome(in Stage s)
+    {
+        if (GuestHere is { } g && !g._leaving && !g.Away) Depart(g, s);
+    }
     /// <summary>True once, when the guest has gone out of the door.</summary>
     public bool TakeGuestLeft()
     {

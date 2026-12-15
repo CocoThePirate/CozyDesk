@@ -11,7 +11,8 @@ namespace CozyDesk.Engine;
 sealed unsafe class TossStrip : IDisposable
 {
     const string ClassNameText = "CozyDesk.Toss";
-    static TossStrip? s_instance;
+    static readonly Dictionary<nint, TossStrip> s_strips = [];
+    static bool s_registered;
     readonly nint _hwnd;
     bool _visible, _pressed;
     RectI _at;
@@ -19,13 +20,15 @@ sealed unsafe class TossStrip : IDisposable
     public Action<int, int>? Grabbed;
     public Action? LetGo;
     public bool Holding => _pressed;
+    public bool Visible => _visible;
 
     public TossStrip()
     {
-        s_instance = this;
-        RegisterClass(ClassNameText, &WndProc);
+        if (!s_registered) RegisterClass(ClassNameText, &WndProc);
+        s_registered = true;
         _hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, ClassNameText, "CozyDesk toss", WS_POPUP, 0, 0, 1, 1, 0, 0, GetModuleHandleW(0), 0);
         SetLayeredWindowAttributes(_hwnd, 0, 1, 2); // fully clear windows let clicks through, so it is one step from that
+        s_strips[_hwnd] = this;
     }
 
     public void Place(bool wanted, RectI at)
@@ -43,7 +46,7 @@ sealed unsafe class TossStrip : IDisposable
     }
 
     [UnmanagedCallersOnly]
-    static nint WndProc(nint h, uint m, nint w, nint l) => s_instance is { } strip && strip._hwnd == h && strip.Handle(m) ? 0 : DefWindowProcW(h, m, w, l);
+    static nint WndProc(nint h, uint m, nint w, nint l) => s_strips.TryGetValue(h, out var strip) && strip.Handle(m) ? 0 : DefWindowProcW(h, m, w, l);
 
     bool Handle(uint message)
     {
@@ -70,7 +73,7 @@ sealed unsafe class TossStrip : IDisposable
 
     public void Dispose()
     {
-        s_instance = null;
+        s_strips.Remove(_hwnd);
         DestroyWindow(_hwnd);
     }
 }
