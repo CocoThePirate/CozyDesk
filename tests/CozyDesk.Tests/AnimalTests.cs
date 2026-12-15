@@ -363,6 +363,16 @@ public sealed class AnimalTests
     }
 
     [Fact]
+    public void The_Mac_finds_its_own_download()
+    {
+        string both = Answer("v2.1.0", asset: "https://github.com/CocoThePirate/CozyDesk/releases/download/v9/CozyDesk-Mac.dmg")
+            .Replace("CozyDesk.exe", "CozyDesk-Setup.msi");
+        Assert.EndsWith("CozyDesk-Mac.dmg", UpdateCheck.Parse(both, ".dmg")!.Installer);
+        Assert.EndsWith("CozyDesk-Setup.msi", UpdateCheck.Parse(both)!.Installer);
+        Assert.Equal("", UpdateCheck.Parse(Answer("v2.1.0"), ".dmg")!.Installer); // a release with no Mac download yet
+    }
+
+    [Fact]
     public void Update_links_must_lead_to_this_project()
     {
         Assert.Equal("", UpdateCheck.Parse(Answer("v9.0", asset: "https://evil.example/CozyDesk-Setup.msi"))!.Installer);

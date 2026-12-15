@@ -81,7 +81,7 @@ sealed unsafe class Gpu : IDisposable
         nint describe = New("MTLRenderPipelineDescriptor");
         Send(describe, Sel("setVertexFunction:"), Send(library, Sel("newFunctionWithName:"), Text("quad_vertex")));
         Send(describe, Sel("setFragmentFunction:"), Send(library, Sel("newFunctionWithName:"), Text("quad_fragment")));
-        nint colour = At(Send(describe, Sel("colorAttachments")), 0);
+        nint colour = Send(Send(describe, Sel("colorAttachments")), Sel("objectAtIndexedSubscript:"), 0);
         Send(colour, Sel("setPixelFormat:"), 80); // BGRA8Unorm
         Send(colour, Sel("setBlendingEnabled:"), 1);
         // Premultiplied: what is underneath shows through by however transparent the picture is.
@@ -132,7 +132,7 @@ sealed unsafe class Gpu : IDisposable
         nint drawable = Send(layer, Sel("nextDrawable"));
         if (drawable == 0) return 0;
         nint pass = Send(Class("MTLRenderPassDescriptor"), Sel("renderPassDescriptor"));
-        nint target = At(Send(pass, Sel("colorAttachments")), 0);
+        nint target = Send(Send(pass, Sel("colorAttachments")), Sel("objectAtIndexedSubscript:"), 0);
         Send(target, Sel("setTexture:"), Send(drawable, Sel("texture")));
         Send(target, Sel("setLoadAction:"), 2); // clear
         Send(target, Sel("setStoreAction:"), 1);

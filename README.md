@@ -1,6 +1,6 @@
 # CozyDesk
 
-Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows desktop while you keep working. Clicks pass straight through, a few pixel-art friends wander along your taskbar, and the whole thing uses about 30 MB of memory.
+Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Windows or Mac desktop while you keep working. Clicks pass straight through, a few pixel-art friends wander along your taskbar or Dock, and the whole thing uses about 30 MB of memory.
 
 ![CozyDesk switching from snow to cherry blossoms while a pixel-art cat sits on the taskbar](docs/demo.gif)
 
@@ -9,6 +9,10 @@ Snow, cherry blossoms, autumn leaves, rain and fireflies, drifting over your Win
 Or get the [portable .zip](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-portable.zip), which needs no installation. Free and open source, 64-bit only.
 
 > **Seeing "Windows protected your PC"?** CozyDesk is not code-signed, so Windows SmartScreen may warn you the first time. Click **More info**, then **Run anyway**. All of the source code is in this repository, and you can [build it yourself](#build).
+
+### [⬇ Download for Mac (Apple silicon, macOS 14 or later)](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-Mac.dmg)
+
+New on the Mac, and tested on GitHub's Macs more than on real ones, so [tell us](https://github.com/CocoThePirate/CozyDesk/issues) what you see. It needs a Mac with an M1 chip or later; Intel Macs are not supported. See [installing on a Mac](#on-a-mac) for the one-time step macOS asks for.
 
 ## Features
 
@@ -71,6 +75,22 @@ Needs 64-bit Windows 10 or 11. Older versions are on the [Releases page](https:/
 **Update** by running a newer installer. **System → Check for updates** tells you when there is one. It closes CozyDesk for you and keeps your settings.
 
 **Uninstall** from Windows Settings → Apps → Installed apps. Your settings stay in `%APPDATA%\CozyDesk`; delete that folder to remove them too.
+
+### On a Mac
+
+1. Download **[`CozyDesk-Mac.dmg`](https://github.com/CocoThePirate/CozyDesk/releases/latest/download/CozyDesk-Mac.dmg)** and open it.
+2. Drag **CozyDesk** onto **Applications**, then open it from Applications.
+3. macOS says it can't check CozyDesk for malicious software, because CozyDesk is not registered with Apple. Click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to CozyDesk, then confirm. macOS only asks this once.
+4. CozyDesk lives in the menu bar, as a ❄︎ at the top right of the screen. It has no icon in the Dock. Open it again from Applications to see its settings.
+
+Needs an Apple silicon Mac (M1 or later) with macOS 14 Sonoma or later. **Update** the same way, by dragging the new version onto the old one; your settings are kept. **Uninstall** by quitting it from the ❄︎ menu and moving it from Applications to the Bin. Your settings are in `~/Library/Application Support/CozyDesk`.
+
+A few things work differently on a Mac:
+
+- **The Dock**: companions live on top of the Dock, and snow gathers there and along the bottom of the screen. macOS only tells apps with the Accessibility permission how wide the Dock is, so CozyDesk works it out from the icons in it and can be a few points out.
+- **Settling on windows** uses the tops of windows only. Finding the bars inside them would need the Screen Recording permission, with its purple dot on all the time, so CozyDesk doesn't.
+- **Hide from screenshots** asks macOS to leave CozyDesk out of pictures and recordings, but since macOS 15 many recording and meeting apps show it anyway.
+- **The shortcut** is ⌃⌥C (Control, Option and C). Throwing a snowball is Control and Shift while dragging from the top of the Dock, and Control-click on a companion opens its menu.
 
 Prefer not to install? Use one of these instead:
 
@@ -137,6 +157,7 @@ On the same Wi-Fi or network you find each other within a few seconds. Over the 
 ```
 CozyDesk.exe              engine: tray, hotkey, pause rules, overlay, companion, sound
 CozyDesk.exe --settings   control window (WPF), a separate process
+CozyDesk.app              the Mac version: one process, settings drawn by the Mac's own WebKit
 ```
 
 - **Rendering**: each monitor gets one `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW` window with a DirectComposition swap chain. Every particle is a sprite from one pre-rendered atlas, drawn by Direct2D in a single batch. With particles spread over the whole screen, dirty rectangles would cover nearly everything, so CozyDesk caps the frame rate instead.
@@ -146,14 +167,15 @@ CozyDesk.exe --settings   control window (WPF), a separate process
 - **Finding things to settle on**: Windows says where windows are, but not where the bars inside them are, because apps draw those themselves. With the option on, CozyDesk takes a picture of one window at a time (up to every 1.5 seconds for the one you are working in, every 8 to 12 otherwise), looks for wide boxes and bars in its lower part, and discards the picture straight away. A box only counts if it is in the same place twice, so scrolling text is ignored, and each edge is decided by majority vote, so text passing behind it does no harm. Windows that block screen capture are left alone, and only the lower part of the screen is used.
 - **Hiding from screen sharing**: Windows does not tell programs when a meeting app is sharing, so guessing would fail at the worst moment. Instead CozyDesk marks its own windows as not to be captured, which Windows enforces for every recorder. Needs Windows 10 version 2004 or later.
 - **Why not a web view?** A transparent browser surface the size of the screen costs several processes and far more memory than the rest of the app put together.
+- **On a Mac**: the same simulation, companions and visitors from `CozyDesk.Core`, drawn with Metal in one batch per screen, in see-through windows that sit above the Dock on every desktop. It calls macOS directly rather than through a framework, and is compiled ahead of time into one small program. The settings window is a page shown by WebKit, which macOS already has, and it is closed down with the window.
 
 ### Privacy
 
-CozyDesk uses the network for three things only, and for none of them unless you ask. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows where those windows are. **Cozy window** is off until you switch it on. It talks straight to your friend's computer over your own network (UDP port 47624), with no server in between. Everything is encrypted with your room code, and says only which pet is visiting, how large it is, what weather a gust brings and the name you chose. Your Windows user name is never used. Anyone who has the room code can join, so share it privately. The app notices that you are away from how long ago the keyboard or mouse was last used, never from what you type.
+CozyDesk uses the network for three things only, and for none of them unless you ask. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows or macOS where those windows are. **Cozy window** is off until you switch it on. It talks straight to your friend's computer over your own network (UDP port 47624), with no server in between. Everything is encrypted with your room code, and says only which pet is visiting, how large it is, what weather a gust brings and the name you chose. Your user name on the computer is never used. Anyone who has the room code can join, so share it privately. The app notices that you are away from how long ago the keyboard or mouse was last used, never from what you type.
 
 Share codes hold your look and companions and nothing else, and custom packs are pictures and settings that cannot run code.
 
-Settings are saved to `%APPDATA%\CozyDesk\config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else; copies with different homes can run side by side.
+Settings are saved to `%APPDATA%\CozyDesk\config.json`, or on a Mac to `~/Library/Application Support/CozyDesk/config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else; copies with different homes can run side by side.
 
 ## Build
 
@@ -171,6 +193,7 @@ dotnet run --project src/CozyDesk          # run it
 | `src/CozyDesk.Core` | Simulation, pixel art, sound synthesis, config and pause rules. No Windows dependencies. |
 | `src/CozyDesk/Engine` | Win32, Direct2D and the main loop |
 | `src/CozyDesk/Settings` | Control window |
+| `src/CozyDesk.Mac` | The Mac version: AppKit, Metal and the settings page. Build it on an Apple silicon Mac with `tools/make-mac-app.sh` |
 | `tests/CozyDesk.Tests` | Unit tests |
 | `examples` | Example packs: a ghost, paper planes and a flying saucer |
 | `installer` | MSI package, built with [WiX](https://wixtoolset.org) by `tools/publish.ps1` |

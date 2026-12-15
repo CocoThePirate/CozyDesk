@@ -52,7 +52,7 @@ sealed unsafe class PetWindow : IPetView
     public static Rect Screen;
     public static float Scale = 1;
 
-    readonly nint _window, _view;
+    readonly nint _window, _view, _layer;
     uint[] _drawn = [], _turned = [];
     int _columns, _rows, _pixel, _turn = -1, _across, _down;
     bool _mirrored, _pressed, _dragging, _takesMouse;
@@ -80,9 +80,11 @@ sealed unsafe class PetWindow : IPetView
             ("acceptsFirstMouse:", (nint)(delegate* unmanaged<nint, nint, nint, byte>)&Yes, "B@:@"));
         _window = Panes.Clear(new Rect(0, 0, 10, 10), clickThrough: true, panel: true);
         _view = Send(Send(s_class, Sel("alloc")), Sel("initWithFrame:"), new Rect(0, 0, 10, 10));
+        // A layer of our own, which AppKit leaves alone: it shows whatever picture it is given, enlarged without smoothing.
+        _layer = Keep(New("CALayer"));
+        Send(_layer, Sel("setMagnificationFilter:"), Text("nearest"));
+        Send(_view, Sel("setLayer:"), _layer);
         Send(_view, Sel("setWantsLayer:"), 1);
-        nint layer = Send(_view, Sel("layer"));
-        Send(layer, Sel("setMagnificationFilter:"), Text("nearest"));
         Send(_window, Sel("setContentView:"), _view);
         s_views[_view] = this;
     }
@@ -117,12 +119,22 @@ sealed unsafe class PetWindow : IPetView
             (_columns, _rows, _pixel, _drawn, _turned, _turn) = (columns, rows, pixel, new uint[columns * rows], new uint[columns * rows], -1);
         bool redraw = mirrored != _mirrored || turn != _turn || !art[..(columns * rows)].SequenceEqual(_drawn);
         var frame = new Rect(Screen.X + at.X / Scale, Screen.Top - (at.Y + down * pixel) / Scale, across * pixel / Scale, down * pixel / Scale);
+        if (frame == _frame && !redraw) return;
+        // Layers fade and slide between changes unless told not to, which would smear the pixel art.
+        Send(Class("CATransaction"), Sel("begin"));
+        Send(Class("CATransaction"), Sel("setDisableActions:"), 1);
         if (frame != _frame)
         {
             _frame = frame;
             Send(_window, Sel("setFrame:display:"), frame, 0);
+            Send(_layer, Sel("setFrame:"), new Rect(0, 0, frame.W, frame.H));
         }
-        if (!redraw) return;
+        if (redraw) Draw(art, columns, rows, mirrored, turn, across, down);
+        Send(Class("CATransaction"), Sel("commit"));
+    }
+
+    void Draw(ReadOnlySpan<uint> art, int columns, int rows, bool mirrored, int turn, int across, int down)
+    {
         art[..(columns * rows)].CopyTo(_drawn);
         (_mirrored, _turn, _across, _down) = (mirrored, turn, across, down);
         for (int y = 0; y < down; y++)
@@ -132,7 +144,7 @@ sealed unsafe class PetWindow : IPetView
                 _turned[y * across + x] = art[sy * columns + (mirrored ? columns - 1 - sx : sx)];
             }
         nint image = Image(_turned, across, down);
-        Send(Send(_view, Sel("layer")), Sel("setContents:"), image);
+        Send(_layer, Sel("setContents:"), image);
         CGImageRelease(image);
     }
 
@@ -197,6 +209,7 @@ sealed unsafe class PetWindow : IPetView
         Send(_window, Sel("orderOut:"), 0);
         Send(_window, Sel("close"));
         Drop(_view);
+        Drop(_layer);
         Drop(_window);
     }
 }

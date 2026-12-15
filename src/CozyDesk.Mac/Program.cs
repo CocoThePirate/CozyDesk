@@ -17,6 +17,9 @@ static unsafe class Program
         nint pool = objc_autoreleasePoolPush();
         nint app = Send(Class("NSApplication"), Sel("sharedApplication"));
         Send(app, Sel("setActivationPolicy:"), 1); // no icon in the Dock
+        // A mistake in a call to macOS stops the app with its reason, rather than leaving a frozen overlay on the screen.
+        Send(Send(Class("NSUserDefaults"), Sel("standardUserDefaults")), Sel("registerDefaults:"),
+            Send(Class("NSDictionary"), Sel("dictionaryWithObject:forKey:"), Send(Class("NSNumber"), Sel("numberWithBool:"), 1), Text("NSApplicationCrashOnExceptions")));
         nint watcher = New(MakeClass("CozyAppDelegate", "NSObject",
             ("applicationShouldHandleReopen:hasVisibleWindows:", (nint)(delegate* unmanaged<nint, nint, nint, byte, byte>)&OnReopen, "B@:@B"),
             ("applicationWillTerminate:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnQuit, "v@:@")));

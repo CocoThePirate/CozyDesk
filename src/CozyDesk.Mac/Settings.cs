@@ -143,7 +143,10 @@ static class Settings
                 Status();
                 break;
             case "apply":
-                app.Apply(CozyConfig.FromJson(m.GetProperty("config").GetRawText()).Sanitize());
+                var next = CozyConfig.FromJson(m.GetProperty("config").GetRawText()).Sanitize();
+                if (next.Link.Enabled && next.Link.Room.Length == 0) next.Link.Room = LinkSeal.NewRoom();
+                next.Link.Name = LinkSeal.CleanName(next.Link.Name);
+                app.Apply(next);
                 break;
             case "do":
                 switch (m.GetProperty("what").GetString())
