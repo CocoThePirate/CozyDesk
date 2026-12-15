@@ -53,11 +53,12 @@ pair() { # name, listen port, send port, steps, settings
   COZYDESK_HOME="$home" COZYDESK_PORT=$2 COZYDESK_PEER_PORT=$3 "$run" --background --report 80 --script "$4" > "$shots/report-together-$1.txt" 2>&1 &
 }
 link='"link":{"enabled":true,"room":"acorn-amber-apple-aspen-1234","address":"127.0.0.1","visits":false'
-pair ann 47624 47625 "10:send 28:lookover 32:fight 35:autothrow 70:recall"   '{"version":4,"scene":{"weather":"Snow","density":50},'"$link"',"name":"Ann","note":"Good luck on your exam!","gift":"Clover"},"companion":{"pets":[{"id":"Cat","position":0.4}]}}'
+pair ann 47624 47625 "10:send 28:lookover 32:fight 35:autothrow 70:recall"   '{"version":4,"scene":{"weather":"Snow","density":50},'"$link"',"name":"Ann","note":"Good luck on your exam!","gift":"Clover"},"companion":{"pets":[{"id":"Cat","position":0.4}],"sleepyMinutes":0}}'
 pair bo 47625 47624 "6:snowman 34:accept 35:autothrow" \
-  '{"version":4,"scene":{"weather":"Snow","density":50},'"$link"',"name":"Bo"},"companion":{"pets":[{"id":"Fox","position":0.6}]}}'
-sleep 22; within 15 screencapture -x "$shots/together-visit.png"
-sleep 26; within 15 screencapture -x "$shots/together-fight.png"
+  '{"version":4,"scene":{"weather":"Snow","density":50},'"$link"',"name":"Bo"},"companion":{"pets":[{"id":"Fox","position":0.6}],"sleepyMinutes":0}}'
+sleep 16; within 15 screencapture -x "$shots/together-visit.png"
+sleep 6; within 15 screencapture -x "$shots/together-visit2.png"
+sleep 20; within 15 screencapture -x "$shots/together-fight.png"
 sleep 8; within 15 screencapture -x "$shots/together-fight2.png"
 wait
 for who in ann bo; do echo "--- $who"; cat "$shots/report-together-$who.txt"; done

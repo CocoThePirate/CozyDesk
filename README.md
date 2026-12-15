@@ -41,7 +41,9 @@ New on the Mac, and tested on GitHub's Macs more than on real ones, so [tell us]
 - **They explore**: companions stroll along the taskbar, leap onto low windows, hop between them and scramble down when you move one. The gecko walks up the walls and across the ceiling.
 - **They keep you company**: let your first pet follow the window you are working in. Step away, and everyone curls up under a blanket until you are back.
 - **Play fetch**: hold `Ctrl+Shift` and drag from the taskbar's top edge to throw a snowball, a ball of leaves or some yarn. Cats, foxes and friends give chase.
-- **Cozy window**: link with a friend's CozyDesk. Pets go visiting with a postcard, and you can send each other a gust of weather.
+- **Cozy window**: link with a friend's CozyDesk, Windows or Mac. Pets go visiting with a postcard and a little gift, stay for a sleepover if you like, and come home with a souvenir. Look over at your friend's desk in a window of its own, call your pet back whenever you want, send each other a gust of weather, or throw a snowball off the edge of your screen and onto theirs.
+- **Snowball fights**: challenge a friend, and your companions face off on one of your taskbars or Docks, ducking behind snow forts and snowmen. Drag to aim and let go to throw; three bonks win, and the loser waves a little white flag. With leaves or blossom about, they throw those instead.
+- **Snowmen**: when the snow has settled, a companion now and then rolls a snowball along and builds a snowman. They drift off when the weather changes, and the tractor pushes them along.
 - **They get along**: they nap side by side, play tag, and huddle under the frog's leaf umbrella when it rains.
 - **Focus timer**: right-click a companion for 25 or 50 minutes. They get out a book or a laptop and work beside you, then celebrate with bells and petals when it's time for a break.
 - **Share your setup**: copy your look and companions as a short `cozy://` code and paste someone else's.
@@ -152,6 +154,15 @@ The optional features cost a little more. A full blizzard with nearly everything
 
 On the same Wi-Fi or network you find each other within a few seconds. Over the internet, home routers block direct connections, so both of you need to be on the same VPN, such as [Tailscale](https://tailscale.com/) (free for personal use). Then enter each other's VPN address under **Friend's address**.
 
+Once linked:
+
+- **Send a pet over** from Extras → Cozy window, or from a companion's menu. Write a line on its postcard first and choose a gift, and they pop up in a speech bubble when it arrives. Switch on **Sleepovers** and it stays until you call it back.
+- While your pet is away, two buttons wait in the corner of your screen where it left: **Look over** opens a window showing your friend's weather, taskbar or Dock and pets, and **Call back** brings it home. Your friend can also send it home from its menu.
+- **Snowball fight** in the same place, or in a companion's menu, asks your friend for a fight. It takes place on the screen of whoever has a visitor, and the other player plays in the look-over window. Press, drag towards where you want to throw, and let go.
+- **Throwing through the edge**: hold `Ctrl+Shift` (`Control` and `Shift` on a Mac) and throw something hard at the left or right edge of the screen. It flies onto your friend's screen from the other side, for their pets to chase.
+
+These need both of you on CozyDesk 2.1 or later. With an older version you can still visit and send gusts.
+
 ## How it works
 
 ```
@@ -171,7 +182,7 @@ CozyDesk.app              the Mac version: one process, settings drawn by the Ma
 
 ### Privacy
 
-CozyDesk uses the network for three things only, and for none of them unless you ask. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows or macOS where those windows are. **Cozy window** is off until you switch it on. It talks straight to your friend's computer over your own network (UDP port 47624), with no server in between. Everything is encrypted with your room code, and says only which pet is visiting, how large it is, what weather a gust brings and the name you chose. Your user name on the computer is never used. Anyone who has the room code can join, so share it privately. The app notices that you are away from how long ago the keyboard or mouse was last used, never from what you type.
+CozyDesk uses the network for three things only, and for none of them unless you ask. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows or macOS where those windows are. **Cozy window** is off until you switch it on. It talks straight to your friend's computer over your own network (UDP port 47624), with no server in between. Everything is encrypted with your room code, and says only which pet is visiting, how large it is, what weather a gust brings, the name you chose and any postcard you write. While your friend looks over, it also describes your weather, the snow on your taskbar or Dock, and where your pets, visitors and snowmen are, a few times a second. It never sends a picture of your screen or anything about your windows. Your user name on the computer is never used. Anyone who has the room code can join, so share it privately. The app notices that you are away from how long ago the keyboard or mouse was last used, never from what you type.
 
 Share codes hold your look and companions and nothing else, and custom packs are pictures and settings that cannot run code.
 
