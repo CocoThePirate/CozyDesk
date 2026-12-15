@@ -62,3 +62,6 @@ public static class PixelCanvas
             | Math.Min(255, (top & 0xFF) + ((under & 0xFF) * keep + 127) / 255);
     }
 }
+
+/// <summary>A piece of pixel art to show on an overlay, in screen pixels. A new <see cref="Version"/> means the pixels changed.</summary>
+public readonly record struct Picture(string Key, uint[] Pixels, int Width, int Height, int Version, float Left, float Top, float Cell, float Alpha = 1, bool Smooth = false);

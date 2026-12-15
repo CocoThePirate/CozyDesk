@@ -192,6 +192,39 @@ sealed class Graphics : IDisposable
 
     public ID2D1PathGeometry1 NewGeometry() => _factory.CreatePathGeometry();
 
+    readonly Dictionary<string, (ID2D1Bitmap1 Bitmap, int Width, int Height, int Version)> _pictures = [];
+
+    /// <summary>The GPU copy of a picture, made again only when its version or size changes.</summary>
+    public unsafe ID2D1Bitmap1 Picture(Picture p)
+    {
+        if (_pictures.TryGetValue(p.Key, out var known) && known.Width == p.Width && known.Height == p.Height)
+        {
+            if (known.Version != p.Version)
+            {
+                fixed (uint* px = p.Pixels) known.Bitmap.CopyFromMemory((nint)px, (uint)p.Width * 4);
+                _pictures[p.Key] = known with { Version = p.Version };
+            }
+            return known.Bitmap;
+        }
+        known.Bitmap?.Dispose();
+        ID2D1Bitmap1 bitmap;
+        fixed (uint* px = p.Pixels)
+            bitmap = Context.CreateBitmap(new SizeI(p.Width, p.Height), (nint)px, (uint)p.Width * 4,
+                new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied), 96, 96, BitmapOptions.None));
+        _pictures[p.Key] = (bitmap, p.Width, p.Height, p.Version);
+        return bitmap;
+    }
+
+    /// <summary>Lets go of pictures that are no longer shown.</summary>
+    public void DropPictures(Func<string, bool> stale)
+    {
+        foreach (var key in _pictures.Keys.Where(stale).ToArray())
+        {
+            _pictures[key].Bitmap.Dispose();
+            _pictures.Remove(key);
+        }
+    }
+
     public void EnsureCapacity(int sprites)
     {
         if (Targets.Length >= sprites) return;
@@ -207,6 +240,7 @@ sealed class Graphics : IDisposable
         _sweepers?.Dispose();
         _frost?.Dispose();
         DropAnimals();
+        DropPictures(_ => true);
         WireBrush.Dispose();
         Batch.Dispose();
         Context.Dispose();
@@ -249,6 +283,9 @@ sealed unsafe class Overlay : IDisposable
     public float Scale { get; }
     public ParticleField Field { get; }
     public bool Visible { get; private set; }
+
+    /// <summary>Pixel art to draw on top: snowmen, a snowball fight, the glow at the screen's edges. Filled afresh each frame.</summary>
+    public readonly List<Picture> Pictures = [];
 
     public Overlay(Graphics g, RectI bounds, float scale, ParticleField field)
     {
@@ -412,6 +449,12 @@ sealed unsafe class Overlay : IDisposable
                     new RawRectF(v.Frame * columns, 0, (v.Frame + 1) * columns, rows), null);
             }
             dc.Transform = Matrix3x2.Identity;
+        }
+        foreach (var p in Pictures)
+        {
+            var bitmap = _g.Picture(p);
+            dc.DrawBitmap(bitmap, new RawRectF(p.Left, p.Top, p.Left + p.Width * p.Cell, p.Top + p.Height * p.Cell), p.Alpha * fade,
+                p.Smooth ? Vortice.Direct2D1.InterpolationMode.Linear : Vortice.Direct2D1.InterpolationMode.NearestNeighbor, null, null);
         }
         var drawn = dc.EndDraw();
         dc.Target = null;

@@ -103,6 +103,9 @@ public partial class ControlWindow : Window
         _focusText.Text = s.Focus.Length > 0 ? s.Focus : "Your companions get out a book or a laptop and keep you company";
         _linkText.Text = s.Link;
         _visitButton.IsEnabled = _gustButton.IsEnabled = s.Friends > 0;
+        _lookButton.IsEnabled = _fightButton.IsEnabled = s.Newer;
+        _recallButton.IsEnabled = s.Newer && s.Away.Length > 0;
+        _recallButton.Content = s.Away.Length > 0 ? $"Call back from {s.Away}'s" : "Call back";
         _playButton.Content = s.Play ? "Stop play mode" : "Start play mode";
         Dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "Good" : "Muted");
         Badge.Text = string.Create(CultureInfo.CurrentCulture, $"{s.Fps:0} FPS  ·  {s.RamMb:0} MB RAM  ·  {s.CpuPercent:0.0}% CPU");
@@ -443,11 +446,42 @@ public partial class ControlWindow : Window
         Commit(name, () => _config.Link.Name, v => _config.Link.Name = LinkSeal.CleanName(v));
         Commit(address, () => _config.Link.Address, v => _config.Link.Address = v);
         Toggle(details, "Come and go by themselves", "A pet goes visiting every 10 to 25 minutes", () => _config.Link.Visits, v => _config.Link.Visits = v);
+        Toggle(details, "Sleepovers", "Pets you send stay over until you call them back", () => _config.Link.Sleepover, v => _config.Link.Sleepover = v);
+
+        details.Children.Add(Label("Postcard"));
+        details.Children.Add(Note($"A line of up to {Postcard.MaxNote} letters and a little gift, for the next pet you send. It goes once"));
+        var postcard = Field("Postcard note");
+        postcard.MaxLength = Postcard.MaxNote;
+        postcard.Margin = new(0, 5, 0, 6);
+        details.Children.Add(postcard);
+        Commit(postcard, () => _config.Link.Note, v => _config.Link.Note = Postcard.Clean(v));
+        var gifts = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 0, 6) };
+        foreach (var gift in new[] { Gift.None, Gift.Coffee, Gift.Clover, Gift.Flower, Gift.Umbrella })
+        {
+            var tile = new ToggleButton
+            {
+                Style = (Style)FindResource("TileToggle"), Width = 54, Margin = new(0, 0, 6, 0), ToolTip = gift == Gift.None ? "No gift" : gift.ToString(),
+                Content = gift == Gift.None ? new TextBlock { Text = "None", FontSize = 11 } : GiftPicture(gift),
+            };
+            AutomationProperties.SetName(tile, gift == Gift.None ? "No gift" : gift.ToString());
+            OnUserCheck(tile, on => { _config.Link.Gift = on ? gift : Gift.None; Refresh(); });
+            _refresh.Add(() => tile.IsChecked = _config.Link.Gift == gift);
+            gifts.Children.Add(tile);
+        }
+        details.Children.Add(gifts);
         _visitButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Send a pet over", Margin = new(0, 0, 8, 0), IsEnabled = false };
         _gustButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Send a gust", IsEnabled = false };
         _visitButton.Click += (_, _) => Tell(Ipc.SendVisit);
         _gustButton.Click += (_, _) => Tell(Ipc.Gust);
         details.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 8, 0, 4), Children = { _visitButton, _gustButton } });
+        _lookButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Look over", Margin = new(0, 0, 8, 0), IsEnabled = false, ToolTip = "See your friend's weather and pets in a window" };
+        _fightButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Snowball fight", Margin = new(0, 0, 8, 0), IsEnabled = false, ToolTip = "Your companions face off on one of your taskbars" };
+        _recallButton = new Button { Style = (Style)FindResource("PillButton"), Content = "Call back", IsEnabled = false, ToolTip = "Your companion comes home now" };
+        _lookButton.Click += (_, _) => Tell(Ipc.LookOver);
+        _fightButton.Click += (_, _) => Tell(Ipc.Fight);
+        _recallButton.Click += (_, _) => Tell(Ipc.Recall);
+        details.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 2, 0, 4), Children = { _lookButton, _fightButton, _recallButton } });
+        details.Children.Add(Note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need your friend to have CozyDesk 2.1 or later"));
         details.Children.Add(Note("Messages are encrypted and go straight to your friend, with no server. Windows may ask once whether to allow CozyDesk on your network"));
         _refresh.Add(() => details.Visibility = _config.Link.Enabled ? Visibility.Visible : Visibility.Collapsed);
 
@@ -478,7 +512,14 @@ public partial class ControlWindow : Window
     }
 
     TextBlock _linkText = null!;
-    Button _visitButton = null!, _gustButton = null!;
+    Button _visitButton = null!, _gustButton = null!, _lookButton = null!, _fightButton = null!, _recallButton = null!;
+
+    static Image GiftPicture(Gift gift)
+    {
+        var pixels = new uint[PostcardArt.GiftSize * PostcardArt.GiftSize];
+        PostcardArt.DrawGift(pixels, PostcardArt.GiftSize, PostcardArt.GiftSize, 0, 0, gift);
+        return Picture(pixels, PostcardArt.GiftSize, PostcardArt.GiftSize, 3, new(0, 2, 0, 2));
+    }
 
     bool Mirroring => _config.LocalWeather.Active;
     Scene Showing => Mirroring ? _shown : _config.Scene;

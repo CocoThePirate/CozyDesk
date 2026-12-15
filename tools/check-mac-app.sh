@@ -45,4 +45,21 @@ check sweep 24 21 "17:sweep" '{"version":4,"scene":{"weather":"Snow","density":9
 check fireflies 16 12 "" '{"version":4,"scene":{"weather":"Fireflies","density":60},"companion":{"pets":[{"id":"Gecko","position":0.5}]}}'
 check settings 14 10 "2:settings" '{"version":4}'
 check off 8 6 "" '{"version":4,"enabled":false}'
+
+# Two copies on this one Mac, linked over its loopback address: a visit with a postcard, looking over, a snowball fight and a recall.
+echo "=== together"
+pair() { # name, listen port, send port, steps, settings
+  local home; home=$(mktemp -d); echo "$5" > "$home/config.json"
+  COZYDESK_HOME="$home" COZYDESK_PORT=$2 COZYDESK_PEER_PORT=$3 "$run" --background --report 80 --script "$4" > "$shots/report-together-$1.txt" 2>&1 &
+}
+link='"link":{"enabled":true,"room":"acorn-amber-apple-aspen-1234","address":"127.0.0.1","visits":false'
+pair ann 47624 47625 "10:send 28:lookover 32:fight 35:autothrow 70:recall"   '{"version":4,"scene":{"weather":"Snow","density":50},'"$link"',"name":"Ann","note":"Good luck on your exam!","gift":"Clover"},"companion":{"pets":[{"id":"Cat","position":0.4}]}}'
+pair bo 47625 47624 "6:snowman 34:accept 35:autothrow" \
+  '{"version":4,"scene":{"weather":"Snow","density":50},'"$link"',"name":"Bo"},"companion":{"pets":[{"id":"Fox","position":0.6}]}}'
+sleep 22; within 15 screencapture -x "$shots/together-visit.png"
+sleep 26; within 15 screencapture -x "$shots/together-fight.png"
+sleep 8; within 15 screencapture -x "$shots/together-fight2.png"
+wait
+for who in ann bo; do echo "--- $who"; cat "$shots/report-together-$who.txt"; done
+grep -q "Friends: 1" "$shots/report-together-ann.txt" || { echo "The two copies never found each other"; bad=1; }
 exit $bad

@@ -113,6 +113,26 @@ sealed class Graphics(Gpu gpu) : IDisposable
         return _balls[(kind, turn)] = Gpu.NewTexture(px, Core.Ball.Size, Core.Ball.Size);
     }
 
+    readonly Dictionary<string, (Texture Texture, int Version)> _pictures = [];
+
+    /// <summary>The GPU copy of a picture, updated only when its version changes.</summary>
+    public Texture Picture(in Picture p)
+    {
+        if (_pictures.TryGetValue(p.Key, out var known) && known.Texture.Width == p.Width && known.Texture.Height == p.Height)
+        {
+            if (known.Version != p.Version)
+            {
+                known.Texture.Update(p.Pixels);
+                _pictures[p.Key] = known with { Version = p.Version };
+            }
+            return known.Texture;
+        }
+        known.Texture?.Dispose();
+        var texture = Gpu.NewTexture(p.Pixels, p.Width, p.Height);
+        _pictures[p.Key] = (texture, p.Version);
+        return texture;
+    }
+
     public void DropAnimals()
     {
         foreach (var t in _animals.Values) t.Dispose();
@@ -129,6 +149,7 @@ sealed class Graphics(Gpu gpu) : IDisposable
         _sweepers?.Dispose();
         _frost?.Dispose();
         DropAnimals();
+        foreach (var (t, _) in _pictures.Values) t.Dispose();
         Gpu.Dispose();
     }
 }
@@ -168,6 +189,8 @@ sealed unsafe class Overlay : IDisposable
     public nint Window => _window;
     /// <summary>The Dock, in pixels: snow on the ground is kept off it, and what rests on top of it thins out at its rounded ends.</summary>
     public (float Left, float Right, float Top) Hidden { get; set; }
+    /// <summary>Pixel art to draw on top: snowmen, a snowball fight, the glow at the screen's edges. Filled afresh each frame.</summary>
+    public readonly List<Picture> Pictures = [];
 
     public Overlay(Graphics g, Rect frame, float scale, ParticleField field)
     {
@@ -339,6 +362,8 @@ sealed unsafe class Overlay : IDisposable
                     Matrix3x2.CreateScale(v.FacesLeft ? -1 : 1, 1) * Matrix3x2.CreateTranslation(MathF.Round(v.X), MathF.Round(v.Y)));
             }
 
+        foreach (var p in Pictures)
+            Picture(_g.Picture(p), !p.Smooth, new(p.Left, p.Top, p.Left + p.Width * p.Cell, p.Top + p.Height * p.Cell), new(0, 0, p.Width, p.Height), p.Alpha * fade, Matrix3x2.Identity);
         _sent = _g.Gpu.Draw(_layer, _buffer, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_runs), Width, Height);
         return _sent != 0;
     }

@@ -7,7 +7,7 @@ namespace CozyDesk.Mac;
 enum Choice
 {
     None, Toggle, Sweep, Companion, Sound, Play, Secret, Open, Quit,
-    Focus25, Focus50, StopFocus, Nap, Tag, Hide, Visit, Gust,
+    Focus25, Focus50, StopFocus, Nap, Tag, Hide, Visit, Gust, Sleepover, Fight, LookOver, SendHome,
     Preset = 1000,
 }
 
@@ -103,7 +103,8 @@ static unsafe class Menus
     static bool s_popping;
 
     /// <summary>The menu on a companion, at the pointer. Returns what was chosen once it closes.</summary>
-    public static Choice Pet(FocusTimer focus, double now, bool several, bool playing, string? friend)
+    /// <param name="newer">The friend has the newer CozyDesk, which can have sleepovers, look-overs and snowball fights.</param>
+    public static Choice Pet(FocusTimer focus, double now, bool several, bool playing, string? friend, bool newer = false)
     {
         nint menu = Send(New("NSMenu"), Sel("autorelease"));
         Send(menu, Sel("setAutoenablesItems:"), 0);
@@ -126,11 +127,38 @@ static unsafe class Menus
         if (friend is not null)
         {
             Add(menu, $"Visit {friend}", Choice.Visit);
+            if (newer)
+            {
+                Add(menu, $"Sleep over at {friend}'s", Choice.Sleepover);
+                Add(menu, $"Snowball fight with {friend}", Choice.Fight);
+                Add(menu, $"Look over at {friend}'s desk", Choice.LookOver);
+            }
             Add(menu, $"Send a gust to {friend}", Choice.Gust);
         }
         Line(menu);
         Add(menu, "Hide this one", Choice.Hide);
         Add(menu, "Open CozyDesk…", Choice.Open);
+        return Pop(menu);
+    }
+
+    /// <summary>The menu on a friend's companion who is visiting.</summary>
+    public static Choice Guest(string friend, bool newer)
+    {
+        nint menu = Send(New("NSMenu"), Sel("autorelease"));
+        Send(menu, Sel("setAutoenablesItems:"), 0);
+        Add(menu, $"Visiting from {friend}'s", Choice.None, enabled: false);
+        Line(menu);
+        if (newer)
+        {
+            Add(menu, "Snowball fight!", Choice.Fight);
+            Add(menu, $"Look over at {friend}'s desk", Choice.LookOver);
+        }
+        Add(menu, "Send home", Choice.SendHome);
+        return Pop(menu);
+    }
+
+    static Choice Pop(nint menu)
+    {
         s_chosen = Choice.None;
         s_popping = true;
         Send(menu, Sel("popUpMenuPositioningItem:atLocation:inView:"), 0, MacState.Pointer, 0);

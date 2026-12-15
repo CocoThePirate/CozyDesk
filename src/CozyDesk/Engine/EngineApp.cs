@@ -13,7 +13,7 @@ namespace CozyDesk.Engine;
 /// Owns the tray icon, the hotkey, the pause rules and the one loop that drives everything.
 /// The loop sleeps in the kernel until the next deadline, so an idle or paused CozyDesk wakes once a second.
 /// </summary>
-sealed unsafe class EngineApp : IDisposable
+sealed unsafe partial class EngineApp : IDisposable
 {
     const int HotkeyId = 1;
     const double PolicyInterval = 1, SaveDelay = 0.6, ReleaseGraphicsAfter = 15;
@@ -171,12 +171,13 @@ sealed unsafe class EngineApp : IDisposable
             _saveAt = double.PositiveInfinity;
         }
 
-        if (_askedAbout is { } id) { _askedAbout = null; ShowPetMenu(id); }
+        if (_askedAbout is { } id) { _askedAbout = null; if (id.StartsWith(Companions.GuestPrefix, StringComparison.Ordinal)) ShowGuestMenu(); else ShowPetMenu(id); }
         bool animating = Animating();
         if (animating || _companions.Visible) FindLedges(now);
         UpdateStrip();
 
-        double next = Math.Min(_nextPolicy, _saveAt);
+        double next = Math.Min(Math.Min(_nextPolicy, _saveAt), StepTogether(now));
+        UpdateAimStrip();
         if (animating)
         {
             if (now >= _nextFrame)
@@ -210,7 +211,7 @@ sealed unsafe class EngineApp : IDisposable
         if (Now < _graphicsRetryAt) return false;
         foreach (var s in _screens)
             if (Active(s) && !(_dry && s.Same && s.Field.IsEmpty && s.Overlay is not null && !s.Scene.FairyLights
-                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None)))) return true;
+                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None || _snowmen.Count > 0 || Together.Role == FightRole.Host)))) return true;
         return false;
     }
 
@@ -255,7 +256,7 @@ sealed unsafe class EngineApp : IDisposable
                 s.Field.Update(dt, scene, _dry && s.Same ? 0 : _ramp.Value, _config.AutoMelt);
                 s.Overlay ??= new Overlay(_graphics, s.Bounds, s.Scale, s.Field);
                 s.Overlay.Secret = _config.HideFromCapture;
-                if (s.Home) { UpdateVisitors(s, now, dt); UpdateBall(s, dt); }
+                if (s.Home) { UpdateVisitors(s, now, dt); UpdateBall(s, dt); PicturesFor(s, now, dt); }
                 healthy &= s.Overlay.Render(s.Scene, _ramp.Value, dt, s.Home ? _visitors : null, _config.Visitors.Size, _config.Companion.Size, _config.Companion.Detailed, presence, s.Home ? _ball : null);
                 s.Overlay.Show(true);
                 frosty |= s.Field.Frost > 0;
@@ -290,6 +291,7 @@ sealed unsafe class EngineApp : IDisposable
 
     void UpdateBall(Screen s, float dt)
     {
+        Portals();
         if (_ball.State == BallState.None) return;
         if (_strip.Holding)
         {
@@ -332,7 +334,7 @@ sealed unsafe class EngineApp : IDisposable
     {
         _link.Update(_config.Link, now);
         var brain = _link.Brain;
-        if (_companions.TakeGuestLeft()) _link.GuestLeft(now);
+        if (_companions.TakeGuestLeft()) _link.GuestLeft(now, new Postcard("", Postcard.Souvenir(_dry ? Weather.Fireflies : _scene.Weather)));
         if (brain.PetIsAway && _companions.HasLeft) _link.PetLeft(now);
         while (brain.TryNews(out var news))
         {
@@ -340,23 +342,34 @@ sealed unsafe class EngineApp : IDisposable
             switch (news.What)
             {
                 case LinkNews.PetMayLeave: _companions.SendAway((CompanionKind)news.Kind); break;
-                case LinkNews.PetReturns: _companions.BringBack(); break;
+                case LinkNews.PetReturns:
+                    _companions.BringBack();
+                    _companions.ShowCard(false, news.Card, news.From.Length > 0 ? $"Back from {news.From}'s" : "");
+                    break;
                 case LinkNews.GuestArrives:
-                    if (!_companions.Welcome((CompanionKind)news.Kind, news.Size)) _link.GuestLeft(now); // nobody home: straight back
+                    if (!_companions.Welcome((CompanionKind)news.Kind, news.Size, news.Stay)) _link.GuestLeft(now); // nobody home: straight back
+                    else _companions.ShowCard(true, news.Card, $"From {who}");
                     break;
                 case LinkNews.GustArrives:
                     foreach (var s in _screens) if (s.Home && Active(s)) s.Field.Gust((Weather)news.Kind, (_arrivals & 1) == 0);
                     _companions.Say(Emote.Surprise, everyone: true);
                     break;
                 case LinkNews.VisitRefused: _tray.Notify("Not right now", $"{who} already has company. Try again in a little while."); break;
+                default: TogetherNews(news, now); break;
             }
         }
         if (brain.WantsToVisit(now)) SendVisit();
+        TogetherTick(now);
     }
 
-    void SendVisit()
+    /// <param name="sleepover">Stay over until called home, whatever the settings say.</param>
+    void SendVisit(bool sleepover = false)
     {
-        if (_companions.Traveller() is { } pet) _link.AskToVisit(pet.Kind, pet.Size, Now);
+        if (_companions.Traveller() is not { } pet) return;
+        var link = _config.Link;
+        if (!_link.AskToVisit(pet.Kind, pet.Size, Now, link.Card, sleepover || link.Sleepover) || link.Card.IsEmpty) return;
+        (link.Note, link.Gift) = ("", Gift.None); // a postcard goes once
+        _saveAt = Now + SaveDelay;
     }
 
     static readonly FlyingFriends NoFlyers = new();
@@ -639,6 +652,7 @@ sealed unsafe class EngineApp : IDisposable
             Config = _config, Fps = _fps, RamMb = PrivateMemoryMb(), CpuPercent = _cpuPercent,
             Particles = particles, State = _state, HotkeyOk = _hotkeyOk,
             Scene = _scene, Falling = !_dry, Local = _local, Focus = _companions.Focus.Describe(Now), Link = _link.Describe(_config.Link), Friends = _link.Open ? _link.Brain.Friends : 0, Play = _playMode,
+            Newer = _link.Open && _link.Brain.AnyNewer != 0, Away = _link.Brain.PetIsAway ? _link.Brain.NameOf(_link.Brain.Host) : "",
         };
         SendText(_settings, Ipc.Status, JsonSerializer.Serialize(status, CozyJson.Default.EngineStatus), _hwnd);
     }
@@ -684,6 +698,9 @@ sealed unsafe class EngineApp : IDisposable
                 else if (w == Ipc.Gust) _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now);
                 else if (w == Ipc.SendVisit) SendVisit();
                 else if (w == Ipc.Play) _playMode = !_playMode;
+                else if (w == Ipc.LookOver) OpenLookout(Friend);
+                else if (w == Ipc.Fight) StartFight(Friend);
+                else if (w == Ipc.Recall) _link.Recall(Now);
                 else if (w == Ipc.Quit) _quit = true;
                 return true;
             case WM_COPYDATA:
@@ -736,7 +753,8 @@ sealed unsafe class EngineApp : IDisposable
         if (_inMenu) return;
         _inMenu = true;
         SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
-        var choice = _tray.ShowPetMenu(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null);
+        var choice = _tray.ShowPetMenu(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null,
+            _link.Open && _link.Brain.AnyNewer != 0);
         KillTimer(_hwnd, 1);
         _inMenu = false;
         switch (choice)
@@ -749,6 +767,9 @@ sealed unsafe class EngineApp : IDisposable
             case PetChoice.Open: OpenSettings(); break;
             case PetChoice.PlayMode: _playMode = !_playMode; break;
             case PetChoice.Visit: SendVisit(); break;
+            case PetChoice.Sleepover: SendVisit(sleepover: true); break;
+            case PetChoice.Fight: StartFight(Friend); break;
+            case PetChoice.LookOver: OpenLookout(Friend); break;
             case PetChoice.Gust: _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now); break;
             case PetChoice.Hide:
                 // The last one out switches the companion off, so it can be switched back on the same way.
@@ -756,6 +777,23 @@ sealed unsafe class EngineApp : IDisposable
                 else _config.Companion.Visible = false;
                 Changed();
                 break;
+        }
+    }
+
+    void ShowGuestMenu()
+    {
+        if (_inMenu) return;
+        _inMenu = true;
+        SetTimer(_hwnd, 1, (uint)(1000 / _config.TargetFps), 0);
+        ulong from = _link.Brain.GuestFrom;
+        var choice = _tray.ShowGuestMenu(_link.Brain.NameOf(from), _link.Brain.Speaks2(from));
+        KillTimer(_hwnd, 1);
+        _inMenu = false;
+        switch (choice)
+        {
+            case PetChoice.SendHome: _companions.SendGuestHome(); break;
+            case PetChoice.Fight: StartFight(from); break;
+            case PetChoice.LookOver: OpenLookout(from); break;
         }
     }
 
@@ -834,6 +872,9 @@ sealed unsafe class EngineApp : IDisposable
         _soundscape.Dispose();
         _link.Dispose();
         _strip.Dispose();
+        _aimStrip?.Dispose();
+        _panel?.Dispose();
+        _lookout?.Dispose();
         _companions.Dispose();
         ReleaseGraphics();
         s_instance = null;

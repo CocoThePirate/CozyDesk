@@ -9,25 +9,28 @@ namespace CozyDesk.Mac;
 /// </summary>
 sealed unsafe class TossStrip
 {
-    static TossStrip? s_instance;
+    static readonly Dictionary<nint, TossStrip> s_strips = [];
+    static nint s_class;
     readonly nint _window;
     bool _visible;
     Rect _at;
 
     public Action? Grabbed, LetGo;
     public bool Holding { get; private set; }
+    public bool Visible => _visible;
 
     public TossStrip()
     {
-        s_instance = this;
-        nint type = MakeClass("CozyTossView", "NSView",
+        if (s_class == 0) s_class = MakeClass("CozyTossView", "NSView",
             ("mouseDown:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnDown, "v@:@"),
             ("mouseUp:", (nint)(delegate* unmanaged<nint, nint, nint, void>)&OnUp, "v@:@"),
             ("acceptsFirstMouse:", (nint)(delegate* unmanaged<nint, nint, nint, byte>)&Yes, "B@:@"));
         _window = Panes.Clear(new Rect(0, 0, 10, 10), clickThrough: false, panel: true);
         // Windows with nothing in them let clicks through, so this is one step from nothing.
         Send(_window, Sel("setBackgroundColor:"), Send(Class("NSColor"), Sel("colorWithWhite:alpha:"), 1.0, 0.01));
-        Send(_window, Sel("setContentView:"), Send(Send(type, Sel("alloc")), Sel("initWithFrame:"), new Rect(0, 0, 10, 10)));
+        nint view = Send(Send(s_class, Sel("alloc")), Sel("initWithFrame:"), new Rect(0, 0, 10, 10));
+        Send(_window, Sel("setContentView:"), view);
+        s_strips[view] = this;
     }
 
     /// <param name="at">In points, from the bottom-left of the main screen.</param>
@@ -48,7 +51,7 @@ sealed unsafe class TossStrip
     [UnmanagedCallersOnly]
     static void OnDown(nint self, nint what, nint e)
     {
-        if (s_instance is not { } strip) return;
+        if (!s_strips.TryGetValue(self, out var strip)) return;
         strip.Holding = true;
         strip.Grabbed?.Invoke();
     }
@@ -56,7 +59,7 @@ sealed unsafe class TossStrip
     [UnmanagedCallersOnly]
     static void OnUp(nint self, nint what, nint e)
     {
-        if (s_instance is not { Holding: true } strip) return;
+        if (!s_strips.TryGetValue(self, out var strip) || !strip.Holding) return;
         strip.Holding = false;
         strip.LetGo?.Invoke();
     }

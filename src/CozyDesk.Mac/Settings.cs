@@ -156,6 +156,9 @@ static class Settings
                     case "play": app.TogglePlay(); break;
                     case "gust": app.SendGust(); break;
                     case "sendVisit": app.SendVisit(); break;
+                    case "lookOver": app.OpenLookout(app.Friend); break;
+                    case "fight": app.StartFight(app.Friend); break;
+                    case "recall": app.Recall(); break;
                     case "focus": app.SetFocus(m.GetProperty("minutes").GetInt32()); break;
                     case "openPacks": OpenPacks(); break;
                     case "reloadPacks":
@@ -279,6 +282,16 @@ static class Settings
             w.WriteString(name, Png.DataUri(flyer, VisitorSprites.Width, VisitorSprites.Height));
         }
         w.WriteEndObject();
+        w.WriteStartObject("gifts");
+        var gift = new uint[PostcardArt.GiftSize * PostcardArt.GiftSize];
+        foreach (var g in (Gift[])[Gift.Coffee, Gift.Clover, Gift.Flower, Gift.Umbrella])
+        {
+            Array.Clear(gift);
+            PostcardArt.DrawGift(gift, PostcardArt.GiftSize, PostcardArt.GiftSize, 0, 0, g);
+            w.WriteString(g.ToString(), Png.DataUri(gift, PostcardArt.GiftSize, PostcardArt.GiftSize));
+        }
+        w.WriteEndObject();
+        w.WriteNumber("maxNote", Postcard.MaxNote);
         w.WriteStartArray("presets");
         foreach (var p in Preset.BuiltIn) w.WriteRawValue(JsonSerializer.Serialize(p, CozyJson.Default.Preset));
         w.WriteEndArray();

@@ -130,6 +130,8 @@ public sealed class Companions : IDisposable
     public (CompanionKind Kind, float Size)? Champion()
     {
         foreach (var seat in _seats) if (seat.Pet is { Guest: false, Away: false } p && seat.Pack is null) return (seat.Kind, p.Size);
+        // Everyone is out: the one visiting the friend fights for us, over there.
+        foreach (var seat in _seats) if (seat.Pet is { Guest: false } p && seat.Pack is null) return (seat.Kind, p.Size);
         return null;
     }
 
@@ -335,8 +337,15 @@ public sealed class Companions : IDisposable
     public void SendAway(CompanionKind kind)
     {
         _traveller = _troupe.Pets.FirstOrDefault(p => !p.Guest && p.Id == kind.ToString()) ?? _troupe.Traveller();
-        if (_traveller is not null) _troupe.Depart(_traveller, Stage());
+        if (_traveller is null) return;
+        TravellerWentRight = _traveller.X > _monitor.Width / 2f;
+        _troupe.Depart(_traveller, Stage());
     }
+
+    /// <summary>Which side of the screen the traveller left by, for the buttons that wait there.</summary>
+    public bool TravellerWentRight { get; private set; }
+    /// <summary>The traveller's kind, while one is away.</summary>
+    public CompanionKind? TravellerKind => _traveller is { } t && Enum.TryParse<CompanionKind>(t.Id, out var k) ? k : null;
 
     /// <summary>True once the traveller is off the screen.</summary>
     public bool HasLeft => _traveller is null or { Away: true };

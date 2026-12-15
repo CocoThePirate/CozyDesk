@@ -12,7 +12,11 @@ sealed partial class App
     /// <summary>Steps such as "3:visit 6:sweep", taken that many seconds in.</summary>
     public string Script { get; set; } = "";
     readonly HashSet<string> _done = [];
-    double _measureFrom = -1, _cpuFrom, _framesFrom;
+    double _measureFrom = -1, _cpuFrom, _framesFrom, _nextAutoThrow;
+    bool _autoThrow;
+    int _throws;
+    FightRole _sawRole;
+    string _lastFight = "none";
     int _framesTotal;
 
     void ReportTick(double now)
@@ -33,9 +37,25 @@ sealed partial class App
                 case "celebrate": SetFocus(25); _companions.Focus.Stop(); _companions.Celebrate(); break;
                 case "toggle": _config.Enabled = !_config.Enabled; Changed(); break;
                 case "play": TogglePlay(); break;
+                case "send": SendVisit(); break;
+                case "lookover": OpenLookout(Friend); break;
+                case "fight": StartFight(Friend); break;
+                case "accept": if (Together.Invitation.Length > 0) JoinFight(); break;
+                case "autothrow": _autoThrow = true; break;
+                case "recall": Recall(); break;
+                case "snowman" when _screens.Find(s => s.Home) is { } h: _snowmen.Build((h.Span.Left + h.Span.Right) / 2, h.Ground, h.Span.Left, h.Span.Right, h.Scale); break;
                 case "measure": (_measureFrom, _cpuFrom) = (now, Environment.CpuUsage.TotalTime.TotalSeconds); _framesFrom = _framesTotal; break;
             }
         }
+        // Stands in for a player: a throw every so often, about right to reach the other side.
+        if (_autoThrow && now >= _nextAutoThrow && Together.Role is FightRole.Host or FightRole.Guest)
+        {
+            _nextAutoThrow = now + 1.1;
+            bool host = Together.Role == FightRole.Host;
+            if (Together.Throw((host ? 1 : -1) * 78, 78, now, LinkUp.Clock)) _throws++;
+        }
+        if (Together.Role != FightRole.None) _sawRole = Together.Role;
+        if ((Together.Fight ?? Together.Seen) is { } fight) _lastFight = $"{fight.Phase}, score {fight.Fighters[1].Hits} - {fight.Fighters[0].Hits}, winner {fight.Winner}";
         if (ReportAfter <= 0 || now < ReportAfter) return;
         Console.WriteLine(Report(now));
         Console.Out.Flush();
@@ -69,6 +89,11 @@ sealed partial class App
         r.AppendLine(inv, $"Companions: {_companions.Count}, focus: {_companions.Focus.Describe(now)}");
         r.AppendLine(inv, $"Shortcut {Shortcut.Symbols(_config.Hotkey)}: {(_hotkeyOk ? "registered" : "NOT registered")}");
         r.AppendLine(inv, $"Settings window: {Settings.Describe()}");
+        var brain = _link.Brain;
+        r.AppendLine(inv, $"Friends: {brain.Friends} ({string.Join(", ", brain.All.Select(f => $"{f.Name} v{f.Version}"))}); link {(_link.Open ? "open" : "closed")} {_link.Trouble}");
+        r.AppendLine(inv, $"Visits: pet away {brain.PetIsAway} at {brain.NameOf(brain.Host)}, sleepover {brain.OnSleepover}, guest here {brain.HasGuest}");
+        r.AppendLine(inv, $"Together: watching {Together.Watching != 0}, looked at {brain.Watched(now)}, lookout {(_lookout is { Open: true } ? "open" : "closed")}, fight role {Together.Role} (was {_sawRole}), {_throws} throws, last fight {_lastFight}");
+        r.AppendLine(inv, $"Snowmen: {_snowmen.Count}; ball {_ball.State}, portals {_ball.Portals}");
         if (_screens.Find(s => s.Home)?.Overlay is { Visible: true } home)
         {
             // Which window would a click in the middle of the screen go to? Anything but ours.

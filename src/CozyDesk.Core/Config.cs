@@ -431,6 +431,10 @@ public sealed record EngineStatus
     public string Link { get; set; } = "";
     public int Friends { get; set; }
     public bool Play { get; set; }
+    /// <summary>A friend with the newer CozyDesk is there: looking over and snowball fights work.</summary>
+    public bool Newer { get; set; }
+    /// <summary>Whose desk our companion is at, or empty.</summary>
+    public string Away { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

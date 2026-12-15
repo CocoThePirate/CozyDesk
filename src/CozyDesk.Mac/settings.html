@@ -104,7 +104,7 @@
 const bridge = window.webkit?.messageHandlers?.cozy;
 const post = message => bridge ? bridge.postMessage(JSON.stringify(message)) : console.log("→", message);
 
-let config = null, info = null, shown = null, falling = true, hotkeyOk = true, playing = false, friends = 0;
+let config = null, info = null, shown = null, falling = true, hotkeyOk = true, playing = false, friends = 0, newer = false, away = "";
 let pushTimer = 0, dragging = false, naming = false, capturing = false;
 const refreshers = [];
 const $ = id => document.getElementById(id);
@@ -465,8 +465,30 @@ function buildExtras() {
   commit(name, () => config.link.name, v => config.link.name = v);
   commit(address, () => config.link.address, v => config.link.address = v);
   toggle(details, "Come and go by themselves", "A pet goes visiting every 10 to 25 minutes", () => config.link.visits, v => config.link.visits = v);
+  toggle(details, "Sleepovers", "Pets you send stay over until you call them back", () => config.link.sleepover, v => config.link.sleepover = v);
+
+  const postcard = el("input", { type: "text", maxlength: info.maxNote, "aria-label": "Postcard note", placeholder: "Good luck on your exam!" });
+  details.append(el("div", { class: "label", text: "Postcard" }), note(`A line of up to ${info.maxNote} letters and a little gift, for the next pet you send. It goes once`),
+    el("div", { class: "field" }, postcard));
+  commit(postcard, () => config.link.note, v => config.link.note = v);
+  const gifts = el("div", { class: "tiles" });
+  gifts.append(tile("None", el("span", { text: "–" }), () => config.link.gift === "None", () => config.link.gift = "None"));
+  for (const g of ["Coffee", "Clover", "Flower", "Umbrella"])
+    gifts.append(tile(g, picture(info.gifts[g], 27), () => config.link.gift === g, on => config.link.gift = on ? g : "None"));
+  details.append(gifts);
+
   const visit = pill("Send a pet over", () => tell("sendVisit")), gust = pill("Send a gust", () => tell("gust"));
   details.append(el("div", { class: "pills" }, visit, gust));
+  const look = pill("Look over", () => tell("lookOver")), fight = pill("Snowball fight", () => tell("fight")), recall = pill("Call back", () => tell("recall"));
+  look.title = "See your friend's weather and pets in a window";
+  fight.title = "Your companions face off on one of your Docks or taskbars";
+  details.append(el("div", { class: "pills" }, look, fight, recall));
+  details.append(note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need your friend to have CozyDesk 2.1 or later"));
+  refreshers.push(() => {
+    look.disabled = fight.disabled = !newer;
+    recall.disabled = !newer || !away;
+    recall.textContent = away ? `Call back from ${away}'s` : "Call back";
+  });
   details.append(note("Messages are encrypted and go straight to your friend, with no server. macOS asks once whether CozyDesk may use your local network: allow it."));
   refreshers.push(() => { details.classList.toggle("hidden", !config.link.enabled); visit.disabled = gust.disabled = friends === 0; });
 
@@ -673,6 +695,9 @@ const cozy = window.cozy = {
     hotkeyOk = s.hotkeyOk;
     playing = s.play;
     friends = s.friends;
+    const changedLink = s.newer !== newer || s.away !== away;
+    newer = s.newer;
+    away = s.away;
     const changed = !shown || s.scene.weather !== shown.weather || s.falling !== falling;
     shown = s.scene;
     falling = s.falling;
@@ -688,7 +713,7 @@ const cozy = window.cozy = {
       config = s.config;
       if (first && info) build();
       refresh();
-    } else if (changed) refresh();
+    } else if (changed || changedLink) refresh();
   },
   pasted(ok) { if (cozy.pasteButton) say(cozy.pasteButton, ok ? "Pasted!" : "No cozy:// code"); },
   places() {}, update() {},

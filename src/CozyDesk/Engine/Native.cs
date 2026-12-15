@@ -241,7 +241,9 @@ static class Ipc
         /// <summary>Sends a gust to a friend, or a companion to see them.</summary>
         Gust = 8, SendVisit = 9,
         /// <summary>Switches play mode on or off.</summary>
-        Play = 10;
+        Play = 10,
+        /// <summary>Looking over at a friend's desk, a snowball fight, and calling a companion home.</summary>
+        LookOver = 11, Fight = 12, Recall = 13;
     // WM_COPYDATA kinds.
     public const int Hello = 1, ApplyConfig = 2, Status = 3;
 }

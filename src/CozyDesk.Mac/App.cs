@@ -150,7 +150,7 @@ sealed unsafe partial class App
             _store.Save(_config);
             _saveAt = double.PositiveInfinity;
         }
-        if (_askedAbout is { } id) { _askedAbout = null; ShowPetMenu(id); }
+        if (_askedAbout is { } id) { _askedAbout = null; if (id.StartsWith(Companions.GuestPrefix, StringComparison.Ordinal)) ShowGuestMenu(); else ShowPetMenu(id); }
 
         bool animating = Animating();
         if (animating || _companions.Visible) FindLedges(now);
@@ -158,7 +158,8 @@ sealed unsafe partial class App
         TrackPointer();
         Settings.Drain();
 
-        double next = Math.Min(_nextPolicy, _saveAt);
+        double next = Math.Min(Math.Min(_nextPolicy, _saveAt), StepTogether(now));
+        UpdateAimStrip();
         if (animating)
         {
             if (now >= _nextFrame)
@@ -202,7 +203,7 @@ sealed unsafe partial class App
         if (Now < _graphicsRetryAt || _noGpu) return false;
         foreach (var s in _screens)
             if (Active(s) && !(_dry && s.Same && s.Field.IsEmpty && s.Overlay is not null && !s.Scene.FairyLights
-                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None)))) return true;
+                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None || _snowmen.Count > 0 || Together.Role == FightRole.Host)))) return true;
         return false;
     }
 
@@ -258,7 +259,7 @@ sealed unsafe partial class App
                 s.Overlay.Secret = _config.HideFromCapture;
                 s.Overlay.OverFullscreen = !_config.PauseOnFullscreen;
                 s.Overlay.Hidden = s.Dock.AtBottom ? (s.Span.Left, s.Span.Right, s.Ground) : default;
-                if (s.Home) { UpdateVisitors(s, now, dt); UpdateBall(s, dt); }
+                if (s.Home) { UpdateVisitors(s, now, dt); UpdateBall(s, dt); PicturesFor(s, now, dt); }
                 healthy &= s.Overlay.Render(s.Scene, _ramp.Value, dt, s.Home ? _visitors : null, _config.Visitors.Size, _config.Companion.Size, _config.Companion.Detailed, presence, s.Home ? _ball : null);
                 frosty |= s.Field.Frost > 0;
             }
@@ -310,6 +311,7 @@ sealed unsafe partial class App
 
     void UpdateBall(Screen s, float dt)
     {
+        Portals();
         if (_ball.State == BallState.None) return;
         if (_strip is { Holding: true })
         {
@@ -350,7 +352,7 @@ sealed unsafe partial class App
     {
         _link.Update(_config.Link, now);
         var brain = _link.Brain;
-        if (_companions.TakeGuestLeft()) _link.GuestLeft(now);
+        if (_companions.TakeGuestLeft()) _link.GuestLeft(now, new Postcard("", Postcard.Souvenir(_dry ? Weather.Fireflies : _scene.Weather)));
         if (brain.PetIsAway && _companions.HasLeft) _link.PetLeft(now);
         while (brain.TryNews(out var news))
         {
@@ -358,23 +360,34 @@ sealed unsafe partial class App
             switch (news.What)
             {
                 case LinkNews.PetMayLeave: _companions.SendAway((CompanionKind)news.Kind); break;
-                case LinkNews.PetReturns: _companions.BringBack(); break;
+                case LinkNews.PetReturns:
+                    _companions.BringBack();
+                    _companions.ShowCard(false, news.Card, news.From.Length > 0 ? $"Back from {news.From}'s" : "");
+                    break;
                 case LinkNews.GuestArrives:
-                    if (!_companions.Welcome((CompanionKind)news.Kind, news.Size)) _link.GuestLeft(now); // nobody home: straight back
+                    if (!_companions.Welcome((CompanionKind)news.Kind, news.Size, news.Stay)) _link.GuestLeft(now); // nobody home: straight back
+                    else _companions.ShowCard(true, news.Card, $"From {who}");
                     break;
                 case LinkNews.GustArrives:
                     foreach (var s in _screens) if (s.Home && Active(s)) s.Field.Gust((Weather)news.Kind, (_arrivals & 1) == 0);
                     _companions.Say(Emote.Surprise, everyone: true);
                     break;
                 case LinkNews.VisitRefused: MacState.Notify("Not right now", $"{who} already has company. Try again in a little while."); break;
+                default: TogetherNews(news, now); break;
             }
         }
         if (brain.WantsToVisit(now)) SendVisit();
+        TogetherTick(now);
     }
 
-    public void SendVisit()
+    /// <param name="sleepover">Stay over until called home, whatever the settings say.</param>
+    public void SendVisit(bool sleepover = false)
     {
-        if (_companions.Traveller() is { } pet) _link.AskToVisit(pet.Kind, pet.Size, Now);
+        if (_companions.Traveller() is not { } pet) return;
+        var link = _config.Link;
+        if (!_link.AskToVisit(pet.Kind, pet.Size, Now, link.Card, sleepover || link.Sleepover) || link.Card.IsEmpty) return;
+        (link.Note, link.Gift) = ("", Gift.None); // a postcard goes once
+        _saveAt = Now + SaveDelay;
     }
 
     public void SendGust() => _link.SendGust(_dry ? Weather.Sakura : _scene.Weather, Now);
@@ -650,7 +663,8 @@ sealed unsafe partial class App
 
     void ShowPetMenu(string id)
     {
-        var choice = Menus.Pet(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null);
+        var choice = Menus.Pet(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null,
+            _link.Open && _link.Brain.AnyNewer != 0);
         switch (choice)
         {
             case Choice.Focus25: SetFocus(25); break;
@@ -661,6 +675,9 @@ sealed unsafe partial class App
             case Choice.Open: Settings.Open(); break;
             case Choice.Play: _playMode = !_playMode; break;
             case Choice.Visit: SendVisit(); break;
+            case Choice.Sleepover: SendVisit(sleepover: true); break;
+            case Choice.Fight: StartFight(Friend); break;
+            case Choice.LookOver: OpenLookout(Friend); break;
             case Choice.Gust: SendGust(); break;
             case Choice.Hide:
                 // The last one out switches the companions off, so they can be switched back on the same way.
@@ -675,6 +692,7 @@ sealed unsafe partial class App
     {
         if (double.IsFinite(_saveAt)) _store.Save(_config);
         Settings.Close();
+        _lookout?.Close();
         _link.Dispose();
         _soundscape.Dispose();
         Send(Send(Class("NSApplication"), Sel("sharedApplication")), Sel("terminate:"), 0);
@@ -741,6 +759,7 @@ sealed unsafe partial class App
             Particles = particles, State = _state, HotkeyOk = _hotkeyOk,
             Scene = _scene, Falling = !_dry, Local = _local, Focus = _companions.Focus.Describe(Now), Link = _link.Describe(_config.Link),
             Friends = _link.Open ? _link.Brain.Friends : 0, Play = _playMode,
+            Newer = _link.Open && _link.Brain.AnyNewer != 0, Away = _link.Brain.PetIsAway ? _link.Brain.NameOf(_link.Brain.Host) : "",
         };
     }
 }
