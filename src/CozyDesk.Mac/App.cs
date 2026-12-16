@@ -48,6 +48,8 @@ sealed unsafe partial class App
     readonly LinkUp _link = new();
     readonly Ball _ball = new();
     readonly Visitors _visitors = new((uint)Environment.TickCount | 1);
+    readonly Journal _journal;
+    readonly HolidayDecor _decor = new((uint)Environment.TickCount);
     TossStrip? _strip;
     bool _playMode, _wasBlizzard, _wasAudible;
     int _arrivals;
@@ -79,6 +81,9 @@ sealed unsafe partial class App
     {
         Instance = this;
         _config = _store.Load();
+        _journal = new(_store.Directory);
+        _companions.Caught = _journal.Caught;
+        _companions.Walked = _journal.Walked;
         _companions.Moved = (id, x) =>
         {
             if (_config.Companion.Pets.Find(p => p.Id == id) is not { } pet) return;
@@ -203,9 +208,12 @@ sealed unsafe partial class App
         if (Now < _graphicsRetryAt || _noGpu) return false;
         foreach (var s in _screens)
             if (Active(s) && !(_dry && s.Same && s.Field.IsEmpty && s.Overlay is not null && !s.Scene.FairyLights
-                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None || _snowmen.Count > 0 || Together.Role == FightRole.Host)))) return true;
+                && !(s.Home && (Flyers.Any || _visitors.Busy(Now) || _ball.State != BallState.None || _snowmen.Count > 0 || Together.Role == FightRole.Host || HolidayPictures)))) return true;
         return false;
     }
+
+    /// <summary>Pumpkins or hearts are out today, which need drawing even when the sky is clear.</summary>
+    bool HolidayPictures => _config.Companion.Holidays && _config.Companion.Visible && Holidays.On(DateTime.Now) is Holiday.Halloween or Holiday.Valentine;
 
     (float X, float Y, float Radius) _hush;
 
@@ -298,7 +306,11 @@ sealed unsafe partial class App
                 _ball.Scoop(s.Field.Scoop(x), x, y);
                 _companions.StopFetch();
             },
-            LetGo = _ball.Throw,
+            LetGo = () =>
+            {
+                if (_ball.State == BallState.Held) _journal.Threw();
+                _ball.Throw();
+            },
         };
         var f = home.Display.Frame;
         var (left, right) = home.Span;
@@ -359,14 +371,23 @@ sealed unsafe partial class App
             string who = news.From.Length > 0 ? news.From : "A friend";
             switch (news.What)
             {
-                case LinkNews.PetMayLeave: _companions.SendAway((CompanionKind)news.Kind); break;
+                case LinkNews.PetMayLeave:
+                    _companions.SendAway((CompanionKind)news.Kind);
+                    _journal.Visited();
+                    break;
                 case LinkNews.PetReturns:
                     _companions.BringBack();
                     _companions.ShowCard(false, news.Card, news.From.Length > 0 ? $"Back from {news.From}'s" : "");
+                    _journal.Keep(news.Card, news.From, souvenir: true);
                     break;
                 case LinkNews.GuestArrives:
                     if (!_companions.Welcome((CompanionKind)news.Kind, news.Size, news.Stay)) _link.GuestLeft(now); // nobody home: straight back
-                    else _companions.ShowCard(true, news.Card, $"From {who}");
+                    else
+                    {
+                        _companions.ShowCard(true, news.Card, $"From {who}");
+                        _journal.Hosted();
+                        _journal.Keep(news.Card, news.From, souvenir: false);
+                    }
                     break;
                 case LinkNews.GustArrives:
                     foreach (var s in _screens) if (s.Home && Active(s)) s.Field.Gust((Weather)news.Kind, (_arrivals & 1) == 0);
@@ -381,11 +402,12 @@ sealed unsafe partial class App
     }
 
     /// <param name="sleepover">Stay over until called home, whatever the settings say.</param>
-    public void SendVisit(bool sleepover = false)
+    /// <param name="to">The friend to visit, or 0 for any.</param>
+    public void SendVisit(bool sleepover = false, ulong to = 0)
     {
         if (_companions.Traveller() is not { } pet) return;
         var link = _config.Link;
-        if (!_link.AskToVisit(pet.Kind, pet.Size, Now, link.Card, sleepover || link.Sleepover) || link.Card.IsEmpty) return;
+        if (!_link.AskToVisit(pet.Kind, pet.Size, Now, link.Card, sleepover || link.Sleepover, to) || link.Card.IsEmpty) return;
         (link.Note, link.Gift) = ("", Gift.None); // a postcard goes once
         _saveAt = Now + SaveDelay;
     }
@@ -534,6 +556,7 @@ sealed unsafe partial class App
         UpdateFocus();
         UpdateEmotes(started);
         UpdateLink(started);
+        UpdateJournal();
         _soundscape.Set(_config.Sound, _screens.Exists(s => s.Home && Active(s)) && _config.Enabled);
 
         double now = Now, elapsed = now - _statAt;
@@ -550,6 +573,22 @@ sealed unsafe partial class App
     }
 
     double _drawMs;
+
+    /// <summary>Once a second: counts what fell, decides whether there is something to catch, and puts on the day's hats.</summary>
+    void UpdateJournal()
+    {
+        foreach (var s in _screens) _journal.Fell(s.Field, s.Scene.Weather, Active(s) && _config.Enabled && !(_dry && s.Same));
+        _companions.LightFall = _config.Enabled && !_dry && IdleActs.CanCatch(_scene.Weather) && _scene.Density <= 45 && _scene.Particles.Length == 0;
+        _companions.Holiday = _holidayOverride ?? (_config.Companion.Holidays ? Holidays.On(DateTime.Now) : Holiday.None);
+        if (_journal.TakeMilestone() is { } m && _config.Companion.Milestones) _companions.ShowNote(m.Who, m.Card);
+        _journal.Tick();
+    }
+
+    /// <summary>For the build's checks: a holiday on any day.</summary>
+    Holiday? _holidayOverride;
+
+    /// <summary>The scrapbook as the settings page reads it.</summary>
+    public string ScrapbookJson() => _journal.Book.ToJson();
 
     void UpdateVisibility()
     {
@@ -663,21 +702,24 @@ sealed unsafe partial class App
 
     void ShowPetMenu(string id)
     {
-        var choice = Menus.Pet(_companions.Focus, Now, _companions.Count > 1, _playMode, _link.Open && _link.Brain.Friends > 0 ? _link.Brain.FriendNames : null,
-            _link.Open && _link.Brain.AnyNewer != 0);
+        var friends = _link.Open ? _link.Brain.All.ToList() : [];
+        var (choice, friend) = Menus.Pet(_companions.Focus, Now, _companions.Count > 1, _playMode, friends);
+        if (friend == 0 && friends.Count > 0) friend = Friend;
         switch (choice)
         {
             case Choice.Focus25: SetFocus(25); break;
             case Choice.Focus50: SetFocus(50); break;
+            case Choice.Together25: SetFocus(25, together: true); break;
+            case Choice.Together50: SetFocus(50, together: true); break;
             case Choice.StopFocus: SetFocus(0); break;
             case Choice.Nap: _companions.Suggest(Company.Nap); break;
             case Choice.Tag: _companions.Suggest(Company.Tag); break;
             case Choice.Open: Settings.Open(); break;
             case Choice.Play: _playMode = !_playMode; break;
-            case Choice.Visit: SendVisit(); break;
-            case Choice.Sleepover: SendVisit(sleepover: true); break;
-            case Choice.Fight: StartFight(Friend); break;
-            case Choice.LookOver: OpenLookout(Friend); break;
+            case Choice.Visit: SendVisit(to: friends.Count > 1 ? friend : 0); break;
+            case Choice.Sleepover: SendVisit(sleepover: true, to: friends.Count > 1 ? friend : 0); break;
+            case Choice.Fight: StartFight(friend); break;
+            case Choice.LookOver: OpenLookout(friend); break;
             case Choice.Gust: SendGust(); break;
             case Choice.Hide:
                 // The last one out switches the companions off, so they can be switched back on the same way.
@@ -691,6 +733,7 @@ sealed unsafe partial class App
     public void Quit()
     {
         if (double.IsFinite(_saveAt)) _store.Save(_config);
+        _journal.Flush();
         Settings.Close();
         _lookout?.Close();
         _link.Dispose();
@@ -706,12 +749,30 @@ sealed unsafe partial class App
 
     // ---------------------------------------------------------------- focus and packs
 
-    public void SetFocus(int minutes)
+    /// <param name="together">Ask everyone linked to join in.</param>
+    public void SetFocus(int minutes, bool together = false)
     {
         if (minutes > 0) _companions.Focus.Start(minutes, Now);
         else _companions.Focus.Stop();
+        if (minutes > 0 && together && _link.Open) _link.Brain.InviteFocus(minutes, Now, LinkUp.Clock);
+        else _link.Brain.LeaveFocus(Now, LinkUp.Clock);
+        _companions.Focus.With = "";
         _nextPolicy = 0;
     }
+
+    /// <summary>Takes up a friend's invitation to focus at the same time.</summary>
+    void JoinFocus()
+    {
+        if (_link.Brain.JoinFocus(Now, LinkUp.Clock) is { } join)
+        {
+            _companions.Focus.StartUntil(join.Minutes, Now + join.Seconds);
+            FocusFriends();
+        }
+        UpdatePanel();
+        _nextPolicy = 0;
+    }
+
+    void FocusFriends() => _companions.Focus.With = string.Join(" and ", _link.Brain.FocusBuddies.Take(3));
 
     public void TogglePlay() => _playMode = !_playMode;
     public void Summon() => _visitors.Summon();
@@ -723,7 +784,15 @@ sealed unsafe partial class App
         bool begins = happened == FocusEvent.BreakBegins;
         if (_config.FocusChime) _soundscape.Chime(rising: begins);
         var timer = _companions.Focus;
-        if (begins) MacState.Notify("Time for a break", $"That was {timer.Minutes} minutes of focus. Take {timer.MinutesLeft(Now)}.");
+        string with = timer.With;
+        if (begins)
+        {
+            _journal.Focused(timer.Minutes);
+            _link.Brain.FocusDone();
+            timer.With = "";
+        }
+        if (begins && with.Length > 0) MacState.Notify("Time for a break", $"You and {with} did {timer.Minutes} minutes of focus. Take {timer.MinutesLeft(Now)}.");
+        else if (begins) MacState.Notify("Time for a break", $"That was {timer.Minutes} minutes of focus. Take {timer.MinutesLeft(Now)}.");
         else MacState.Notify("Break over", "Right-click a companion when you're ready for another round.");
         if (!begins) return;
         _companions.Celebrate();
@@ -760,6 +829,7 @@ sealed unsafe partial class App
             Scene = _scene, Falling = !_dry, Local = _local, Focus = _companions.Focus.Describe(Now), Link = _link.Describe(_config.Link),
             Friends = _link.Open ? _link.Brain.Friends : 0, Play = _playMode,
             Newer = _link.Open && _link.Brain.AnyNewer != 0, Away = _link.Brain.PetIsAway ? _link.Brain.NameOf(_link.Brain.Host) : "",
+            Scrapbook = _journal.Book.Edition, Together = _link.Open && _link.Brain.All.Any(f => f.Version >= 3),
         };
     }
 }

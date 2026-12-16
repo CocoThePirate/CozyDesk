@@ -18,6 +18,10 @@
   .status { display: flex; align-items: center; gap: 7px; margin: 10px 0 2px; color: var(--muted); font-size: 12px; min-height: 18px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.on { background: var(--good); }
+  .shelf { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; }
+  .kept { display: flex; flex-direction: column; align-items: center; font-size: 11.5px; }
+  .postcard { display: flex; gap: 10px; align-items: center; margin: 8px 0 2px; }
+  .postcard img { image-rendering: pixelated; flex: none; }
   .badge { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
   .chip { border: 1px solid var(--track); background: transparent; color: var(--ink); border-radius: 14px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
@@ -90,13 +94,14 @@
   <div class="status"><span class="dot" id="dot"></span><span id="state">Connecting…</span><span class="badge" id="badge"></span></div>
   <div class="pills" style="margin:6px 0 0"><button class="pill accent hidden" id="sweep">Clear snow</button></div>
   <div class="chips" id="presets"></div>
-  <nav><button class="on" data-page="look">Look</button><button data-page="pets">Pets</button><button data-page="extras">Extras</button><button data-page="system">System</button></nav>
+  <nav><button class="on" data-page="look">Look</button><button data-page="pets">Pets</button><button data-page="extras">Extras</button><button data-page="system">System</button><button data-page="scrapbook">Scrapbook</button></nav>
 </header>
 <main>
   <section class="page on" id="look"></section>
   <section class="page" id="pets"></section>
   <section class="page" id="extras"></section>
   <section class="page" id="system"></section>
+  <section class="page" id="scrapbook"></section>
 </main>
 <script>
 "use strict";
@@ -104,7 +109,7 @@
 const bridge = window.webkit?.messageHandlers?.cozy;
 const post = message => bridge ? bridge.postMessage(JSON.stringify(message)) : console.log("→", message);
 
-let config = null, info = null, shown = null, falling = true, hotkeyOk = true, playing = false, friends = 0, newer = false, away = "";
+let config = null, info = null, shown = null, falling = true, hotkeyOk = true, playing = false, friends = 0, newer = false, away = "", together = false, edition = -1;
 let pushTimer = 0, dragging = false, naming = false, capturing = false;
 const refreshers = [];
 const $ = id => document.getElementById(id);
@@ -396,7 +401,9 @@ function buildPets() {
   play.title = "Throw without holding any keys";
   more.append(el("div", { class: "pills" }, play));
   refreshers.push(() => play.textContent = playing ? "Stop play mode" : "Start play mode");
-  toggle(more, "Idle antics", "Now and then a yawn, a stretch or a chase. The owl hoots at midnight if sound is on", () => config.companion.antics, v => config.companion.antics = v);
+  toggle(more, "Idle antics", "Now and then a yawn, a stretch, a chase, or a snowflake caught on the nose. The owl hoots at midnight if sound is on", () => config.companion.antics, v => config.companion.antics = v);
+  toggle(more, "Milestones", "A little bubble when a count in your scrapbook reaches a round number", () => config.companion.milestones, v => config.companion.milestones = v);
+  toggle(more, "Holiday accents", "Party hats on New Year's Day, hearts on Valentine's, pumpkins at Halloween and Santa hats from 20 to 26 December", () => config.companion.holidays, v => config.companion.holidays = v);
 
   const focus = card("pets");
   focus.append(el("div", { class: "label", text: "Focus timer" }));
@@ -404,6 +411,10 @@ function buildPets() {
   focus.append(focusText);
   cozy.focusText = focusText;
   focus.append(el("div", { class: "pills" }, pill("25 min", () => tell("focus", { minutes: 25 })), pill("50 min", () => tell("focus", { minutes: 50 })), pill("Stop", () => tell("focus", { minutes: 0 }))));
+  const both = el("div", { class: "pills" }, pill("Together, 25 min", () => tell("focus", { minutes: -25 })), pill("Together, 50 min", () => tell("focus", { minutes: -50 })));
+  both.title = "Everyone linked under Cozy window is asked to join in";
+  focus.append(both);
+  refreshers.push(() => both.classList.toggle("hidden", !together));
   toggle(focus, "Chime", "A few soft bells when it's time for a break", () => config.focusChime, v => config.focusChime = v);
 }
 
@@ -460,7 +471,7 @@ function buildExtras() {
   const copy = pill("Copy", () => { post({ kind: "copy", text: config.link.room }); say(copy, "Copied!"); });
   details.append(el("div", { class: "label", text: "Room code" }), note("You both need the same one. Share it privately: anyone who has it can join"), el("div", { class: "field" }, room, copy));
   details.append(el("div", { class: "label", text: "Your name" }), note("What your friend sees. Leave it empty to stay \"a friend\""), el("div", { class: "field" }, name));
-  details.append(el("div", { class: "label", text: "Friend's address (optional)" }), note("Not needed on the same Wi-Fi or network. Over the internet, both install a VPN such as Tailscale and enter each other's address here"), el("div", { class: "field" }, address));
+  details.append(el("div", { class: "label", text: "Friend's address (optional)" }), note("Not needed on the same Wi-Fi or network. Over the internet, everyone installs a VPN such as Tailscale. Each of you enters one friend's address, and the rest of the group is found from there"), el("div", { class: "field" }, address));
   commit(room, () => config.link.room, v => config.link.room = v);
   commit(name, () => config.link.name, v => config.link.name = v);
   commit(address, () => config.link.address, v => config.link.address = v);
@@ -483,7 +494,8 @@ function buildExtras() {
   look.title = "See your friend's weather and pets in a window";
   fight.title = "Your companions face off on one of your Docks or taskbars";
   details.append(el("div", { class: "pills" }, look, fight, recall));
-  details.append(note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need your friend to have CozyDesk 2.1 or later"));
+  details.append(note("Up to 8 friends can share a room code. Control-click a pet to choose who to visit, look over at or challenge"));
+  details.append(note("Looking over, sleepovers, postcards, snowball fights and throwing through the screen's edge need CozyDesk 2.1 or later. Groups and focusing together need 3.0"));
   refreshers.push(() => {
     look.disabled = fight.disabled = !newer;
     recall.disabled = !newer || !away;
@@ -695,9 +707,11 @@ const cozy = window.cozy = {
     hotkeyOk = s.hotkeyOk;
     playing = s.play;
     friends = s.friends;
-    const changedLink = s.newer !== newer || s.away !== away;
+    const changedLink = s.newer !== newer || s.away !== away || s.together !== together;
     newer = s.newer;
     away = s.away;
+    together = s.together;
+    if (s.scrapbook !== edition) { edition = s.scrapbook; if ($("scrapbook").classList.contains("on")) tell("scrapbook"); }
     const changed = !shown || s.scene.weather !== shown.weather || s.falling !== falling;
     shown = s.scene;
     falling = s.falling;
@@ -715,6 +729,49 @@ const cozy = window.cozy = {
       refresh();
     } else if (changed || changedLink) refresh();
   },
+  /// The scrapbook, laid out afresh each time it is asked for.
+  scrapbook(book) {
+    const page = $("scrapbook");
+    page.replaceChildren();
+    const st = book.stats, n = x => Math.round(x).toLocaleString();
+    const counts = card("scrapbook");
+    counts.append(el("div", { class: "label", text: "Fun stats" }), note("Counted on this Mac only. Nothing here is sent anywhere"));
+    const count = (what, value) => row(counts, what, null, el("b", { text: value }));
+    count("Snowflakes fallen", n(st.snowflakes));
+    if (st.petals) count("Petals fallen", n(st.petals));
+    if (st.leaves) count("Leaves fallen", n(st.leaves));
+    if (st.raindrops) count("Raindrops fallen", n(st.raindrops));
+    count("Caught on a nose", n(st.caught));
+    count("Snowballs thrown", n(st.snowballsThrown));
+    count("Time spent focusing", st.focusMinutes >= 60 ? `${Math.floor(st.focusMinutes / 60)} h ${st.focusMinutes % 60} min` : `${st.focusMinutes} min`);
+    count("Visits to friends", n(st.visitsMade));
+    count("Guests welcomed", n(st.guestsHosted));
+    for (const [kind, far] of Object.entries(st.walked || {}).sort((a, b) => b[1] - a[1]))
+      count(`${kind === "RedPanda" ? "Red panda" : kind.replace("pack:", "")} has walked`, `${n(far)} px`);
+
+    const fights = card("scrapbook");
+    fights.append(el("div", { class: "label", text: "Snowball fights" }));
+    if (!book.fights.length) fights.append(note("None yet. Control-click a pet while linked to challenge a friend"));
+    for (const f of [...book.fights].sort((a, b) => b.wins + b.losses - a.wins - a.losses))
+      row(fights, `Against ${f.friend}`, null, el("span", { text: `${f.wins} won · ${f.losses} lost` }));
+
+    const gifts = card("scrapbook");
+    gifts.append(el("div", { class: "label", text: "Gifts" }));
+    const shelf = el("div", { class: "shelf" });
+    const owned = Object.entries(book.gifts || {}).sort((a, b) => b[1] - a[1]);
+    if (!owned.length) gifts.append(note("Gifts friends send and souvenirs your pets bring home are kept here"));
+    for (const [g, c] of owned) shelf.append(el("div", { class: "kept", title: g }, picture(info.gifts[g], 27), el("span", { text: `× ${c}` })));
+    gifts.append(shelf);
+
+    const cards = card("scrapbook");
+    cards.append(el("div", { class: "label", text: "Postcards" }));
+    if (!book.keepsakes.length) cards.append(note("Postcards from friends' pets, and souvenirs from your pets' sleepovers, are kept here"));
+    for (const k of [...book.keepsakes].reverse().slice(0, 40)) {
+      const who = k.from || "a friend", day = new Date(k.when).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+      const text = el("div", {}, note(`${k.souvenir ? `Souvenir from ${who}'s` : `From ${who}`} · ${day}`), k.note ? el("div", { text: k.note }) : null);
+      cards.append(el("div", { class: "postcard" }, k.gift !== "None" && info.gifts[k.gift] ? picture(info.gifts[k.gift], 27) : null, text));
+    }
+  },
   pasted(ok) { if (cozy.pasteButton) say(cozy.pasteButton, ok ? "Pasted!" : "No cozy:// code"); },
   places() {}, update() {},
 };
@@ -726,6 +783,7 @@ for (const tab of document.querySelectorAll("nav button"))
   tab.addEventListener("click", () => {
     for (const t of document.querySelectorAll("nav button")) t.classList.toggle("on", t === tab);
     for (const p of document.querySelectorAll(".page")) p.classList.toggle("on", p.id === tab.dataset.page);
+    if (tab.dataset.page === "scrapbook") tell("scrapbook");
     window.scrollTo(0, 0);
   });
 

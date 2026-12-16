@@ -1,6 +1,6 @@
 namespace CozyDesk.Core;
 
-public enum IdleAct : byte { None, Yawn, Stretch, Chase, Hoot, Lick, Wag, PushUps, Snap, LookAbout }
+public enum IdleAct : byte { None, Yawn, Stretch, Chase, Hoot, Lick, Wag, PushUps, Snap, LookAbout, Catch }
 
 /// <summary>
 /// Decides when a companion does something out of the ordinary, and draws it on top of the usual picture.
@@ -18,22 +18,30 @@ public sealed class IdleActs(uint seed = 0x6C078965)
     public float Progress { get; private set; }
     /// <summary>True on the one update in which the owl starts hooting.</summary>
     public bool HootNow { get; private set; }
+    /// <summary>True on the one update in which a falling flake lands on the companion's nose.</summary>
+    public bool CaughtNow { get; private set; }
+    bool _caught;
 
-    static float Length(IdleAct act) => act switch { IdleAct.Yawn => 17, IdleAct.Stretch => 16, IdleAct.Chase => 54, IdleAct.Lick => 12, IdleAct.Wag => 22, IdleAct.PushUps => 24, IdleAct.Snap => 26, IdleAct.LookAbout => 28, _ => 26 };
+    static float Length(IdleAct act) => act switch { IdleAct.Yawn => 17, IdleAct.Stretch => 16, IdleAct.Chase => 54, IdleAct.Lick => 12, IdleAct.Wag => 22, IdleAct.PushUps => 24, IdleAct.Snap => 26, IdleAct.LookAbout => 28, IdleAct.Catch => 30, _ => 26 };
 
     static readonly IdleAct[] GeckoActs = [IdleAct.Lick, IdleAct.Wag, IdleAct.PushUps, IdleAct.Snap, IdleAct.LookAbout, IdleAct.Lick, IdleAct.Yawn];
 
     public static bool CanChase(CompanionKind kind, Weather weather) =>
         weather is (Weather.Snow or Weather.Sakura or Weather.Autumn) && kind is (CompanionKind.Cat or CompanionKind.Fox or CompanionKind.Frog or CompanionKind.Squirrel or CompanionKind.RedPanda);
 
-    public void Update(float clock, CompanionKind kind, Weather weather, DateTime local, bool busy)
+    /// <summary>Whether something light is drifting down that could be caught: snow, petals, leaves or rain, and not too much of it.</summary>
+    public static bool CanCatch(Weather weather) => weather is Weather.Snow or Weather.Sakura or Weather.Autumn or Weather.Rain;
+
+    /// <param name="lightFall">A gentle fall of snow, petals, leaves or rain: now and then they try to catch one.</param>
+    public void Update(float clock, CompanionKind kind, Weather weather, DateTime local, bool busy, bool lightFall = false)
     {
-        HootNow = false;
+        (HootNow, CaughtNow) = (false, false);
         _restless = kind == CompanionKind.Gecko;
         if (float.IsNaN(_next)) _next = clock + Range(25, 70) * CompanionArt.TicksPerSecond;
         if (Act != IdleAct.None)
         {
             Progress = (clock - _start) / Length(Act);
+            if (Act == IdleAct.Catch && !_caught && Progress >= CatchAt) CaughtNow = _caught = true;
             if (Progress >= 1 || busy) (Act, Progress) = (IdleAct.None, 0);
             return;
         }
@@ -48,13 +56,15 @@ public sealed class IdleActs(uint seed = 0x6C078965)
         }
         if (clock < _next) return;
         float pick = Next();
+        // Snowflakes are worth a try for anyone, now and then, the gecko included.
+        if (lightFall && CanCatch(weather) && Next() < 0.4f) { Begin(IdleAct.Catch, clock); return; }
         if (kind == CompanionKind.Gecko) { Begin(GeckoActs[(int)(pick * GeckoActs.Length)], clock); return; }
         Begin(kind == CompanionKind.Mug ? IdleAct.Stretch : CanChase(kind, weather) && pick < 0.45f ? IdleAct.Chase : pick < 0.72f ? IdleAct.Yawn : IdleAct.Stretch, clock);
     }
 
     public void Begin(IdleAct act, float clock)
     {
-        (Act, Progress, _start) = (act, 0, clock);
+        (Act, Progress, _start, _caught) = (act, 0, clock, false);
         // Geckos are restless: a lick, a wave of the tail or a few push-ups every little while.
         bool gecko = _restless || act >= IdleAct.Lick;
         _next = clock + Length(act) + (gecko ? Range(7, 24) : Range(60, 180)) * CompanionArt.TicksPerSecond;
@@ -118,6 +128,9 @@ public sealed class IdleActs(uint seed = 0x6C078965)
             case IdleAct.Lick or IdleAct.Snap:
                 DrawTongue(pixels, width, height, scale, t, Act == IdleAct.Snap);
                 break;
+            case IdleAct.Catch:
+                DrawCatch(pixels, scratch, width, height, scale, kind, weather, t);
+                break;
             case IdleAct.Chase when t < 0.56f:
                 // The thing being chased bobs along just ahead.
                 Span<byte> none = stackalloc byte[width * height];
@@ -127,6 +140,84 @@ public sealed class IdleActs(uint seed = 0x6C078965)
                 break;
         }
     }
+
+    /// <summary>How far into a catch the flake lands.</summary>
+    public const float CatchAt = 0.42f;
+
+    /// <summary>
+    /// Head up to watch a flake come down, a little hop to meet it, and there it sits on the nose for a moment before it
+    /// melts. Drawn over any companion: the nose is where its mouth is in <see cref="Yawn"/>, a little higher.
+    /// </summary>
+    static void DrawCatch(Span<uint> pixels, Span<uint> scratch, int width, int height, float scale, CompanionKind kind, Weather weather, float t)
+    {
+        var (mx, my) = Mouth(kind, false);
+        float nx = mx, ny = my - 1.6f;
+        // Head up as it watches, and back down slowly once it has it.
+        float raise = t < 0.25f ? t / 0.25f : t < 0.7f ? 1 : Math.Max(0, (1 - t) / 0.3f);
+        float lift = kind == CompanionKind.Mug ? 0 : 2.2f;
+        if (lift > 0) Bend(pixels, scratch, width, height, 0, 9, x => -raise * lift * Math.Clamp((9 - x) / 4, 0, 1));
+        float noseUp = raise * lift * Math.Clamp((9 - nx) / 4, 0, 1);
+        ny -= noseUp;
+        // The hop: everything up and down once, just as it lands.
+        float hop = t is > 0.32f and < 0.52f ? MathF.Sin((t - 0.32f) / 0.2f * MathF.PI) : 0;
+        if (kind == CompanionKind.Mug) hop *= 0.4f;
+        int up = (int)MathF.Round(hop * 2.4f * scale);
+        if (up > 0)
+        {
+            pixels[..(width * height)].CopyTo(scratch);
+            for (int y = 0; y < height; y++)
+            {
+                int from = y + up;
+                if (from < height) scratch.Slice(from * width, width).CopyTo(pixels[(y * width)..]);
+                else pixels.Slice(y * width, width).Clear();
+            }
+            ny -= hop * 2.4f;
+        }
+
+        uint colour = weather switch { Weather.Sakura => 0xFFF4B7BE, Weather.Autumn => 0xFFD9772B, Weather.Rain => 0xFF8FC1F0, _ => 0xFFFFFFFF };
+        Span<byte> parts = stackalloc byte[width * height];
+        parts.Clear();
+        var p = new PixelPainter(pixels, parts, width, height, scale);
+        if (t < CatchAt)
+        {
+            // Drifting down from above, swaying a little.
+            float fall = t / CatchAt;
+            float fx = nx + MathF.Sin(fall * 9) * (1 - fall) * 1.6f, fy = -1 + (ny - 1.2f + 1) * fall;
+            Flake(p, fx, fy, colour, weather, t);
+        }
+        else if (t < 0.86f)
+        {
+            float melt = t < 0.72f ? 1 : 1 - (t - 0.72f) / 0.14f;
+            Flake(p, nx, ny - 1.2f, colour, weather, t, melt);
+            // A sparkle as it lands.
+            if (t < CatchAt + 0.1f) p.Ellipse(255, 0xFFFFF4C0, nx + 1.8f, ny - 2.6f, 0.45f, 0.45f);
+        }
+    }
+
+    static void Flake(PixelPainter p, float x, float y, uint colour, Weather weather, float t, float size = 1)
+    {
+        if (size <= 0.05f) return;
+        if (weather == Weather.Snow)
+        {
+            p.Line(255, colour, x - 0.9f * size, y, x + 0.9f * size, y, 0.25f);
+            p.Line(255, colour, x, y - 0.9f * size, x, y + 0.9f * size, 0.25f);
+        }
+        else p.Ellipse(255, colour, x, y, 0.85f * size, (weather == Weather.Rain ? 1.05f : 0.6f) * size, weather == Weather.Rain ? 0 : t * 20);
+    }
+
+    /// <summary>Where the mouth is in each kind's sitting picture, in drawing units.</summary>
+    static (float X, float Y) Mouth(CompanionKind kind, bool curled) => kind switch
+    {
+        CompanionKind.Cat => curled ? (5.2f, 20) : (7, 13.2f),
+        CompanionKind.Fox => (4.6f, 20.4f),
+        CompanionKind.RedPanda => (5.2f, 20),
+        CompanionKind.Owl => (9, 13),
+        CompanionKind.Frog => (9, 15.6f),
+        CompanionKind.Capybara => (4.4f, 14.2f),
+        CompanionKind.Gecko => (4.2f, 18),
+        CompanionKind.Squirrel => (4.6f, 15.6f),
+        _ => (7.9f, 16.2f),
+    };
 
     /// <summary>Slides columns up or down by a smooth amount, in drawing units: enough to move a tail or a head by itself.</summary>
     static void Bend(Span<uint> pixels, Span<uint> scratch, int width, int height, float from, float to, Func<float, float> by)
@@ -177,18 +268,7 @@ public sealed class IdleActs(uint seed = 0x6C078965)
     {
         if (open < 0.15f) return;
         bool curled = kind == CompanionKind.Cat && weather == Weather.Rain;
-        (float x, float y) = kind switch
-        {
-            CompanionKind.Cat => curled ? (5.2f, 20) : (7, 13.2f),
-            CompanionKind.Fox => (4.6f, 20.4f),
-            CompanionKind.RedPanda => (5.2f, 20),
-            CompanionKind.Owl => (9, 13),
-            CompanionKind.Frog => (9, 15.6f),
-            CompanionKind.Capybara => (4.4f, 14.2f),
-            CompanionKind.Gecko => (4.2f, 18),
-            CompanionKind.Squirrel => (4.6f, 15.6f),
-            _ => (7.9f, 16.2f),
-        };
+        (float x, float y) = Mouth(kind, curled);
         Span<byte> parts = stackalloc byte[width * height];
         parts.Clear();
         var p = new PixelPainter(pixels, parts, width, height, scale);

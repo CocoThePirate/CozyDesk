@@ -7,6 +7,8 @@ namespace CozyDesk.Core;
 /// <summary>
 /// Carries a <see cref="LinkBrain"/>'s letters over the local network. There is no server: each side calls out to the
 /// network it is on, plus one address if the user gave one. The socket exists only while the link is switched on.
+/// Friends also pass on the addresses of everyone they hear from, so in a group over a VPN each person needs to type in
+/// only one friend's address and the rest are found from there.
 /// </summary>
 public sealed class LinkUp : IDisposable
 {
@@ -25,7 +27,13 @@ public sealed class LinkUp : IDisposable
     Task<IPAddress?>? _lookup;
     IPAddress? _direct;
     List<IPAddress> _reach = [];
-    double _nextReach, _nextTry;
+    double _nextReach, _nextTry, _nextPeers;
+    /// <summary>Where each friend's letters come from, and when one last came.</summary>
+    readonly Dictionary<ulong, (IPEndPoint At, double Seen)> _heard = [];
+    /// <summary>Addresses friends have told us about, until when they are worth trying.</summary>
+    readonly Dictionary<IPEndPoint, double> _told = [];
+    const int MostPeers = 8;
+    const double PeersEvery = 15, HeardFor = 40, ToldFor = 90;
 
     public LinkBrain Brain => _brain;
     public bool Open => _socket is not null && _key is not null;
@@ -84,13 +92,53 @@ public sealed class LinkUp : IDisposable
                 length = _socket.ReceiveFrom(_buffer, ref from);
             }
             catch (SocketException) { continue; } // for example a reply saying nobody is listening at an address
-            if (length <= LinkSeal.MaxBytes && LinkSeal.Open(_key, _buffer.AsSpan(0, length)) is { } letter) _brain.Receive(letter, now, Clock);
+            if (length > LinkSeal.MaxBytes || LinkSeal.Open(_key, _buffer.AsSpan(0, length)) is not { } letter) continue;
+            if (letter.Sender != _brain.Self && from is IPEndPoint at && _heard.Count < 32) _heard[letter.Sender] = (at, now);
+            if (letter.Type == LinkMessage.Peers) Learn(letter.Bytes, now);
+            _brain.Receive(letter, now, Clock);
+        }
+        Forget(now);
+        if (now >= _nextPeers && _heard.Count > 0)
+        {
+            _nextPeers = now + PeersEvery;
+            Send(new Letter(LinkMessage.Peers, _brain.Self, (ulong)Random.Shared.NextInt64(), Clock, 0, 0, _brain.Name, Describe()));
         }
         foreach (var letter in _brain.Update(now, Clock)) Send(letter);
     }
 
-    public bool AskToVisit(CompanionKind kind, float size, double now, Postcard card = default, bool sleepover = false) =>
-        Open && _brain.AskToVisit(kind, size, now, Clock, card, sleepover);
+    /// <summary>The addresses we have heard friends at: four bytes and a port each.</summary>
+    byte[] Describe()
+    {
+        var body = new List<byte>();
+        foreach (var (_, (at, _)) in _heard.Take(MostPeers))
+        {
+            body.AddRange(at.Address.MapToIPv4().GetAddressBytes());
+            body.Add((byte)(at.Port >> 8));
+            body.Add((byte)at.Port);
+        }
+        return [.. body];
+    }
+
+    void Learn(ReadOnlySpan<byte> body, double now)
+    {
+        for (int i = 0; i + 6 <= body.Length && i < MostPeers * 6; i += 6)
+        {
+            int port = body[i + 4] << 8 | body[i + 5];
+            if (port <= 1024) continue;
+            var at = new IPEndPoint(new IPAddress(body.Slice(i, 4)), port);
+            if (IPAddress.IsLoopback(at.Address) && port == s_listen) continue; // ourselves, on a test machine
+            if (_told.Count < 16 || _told.ContainsKey(at)) _told[at] = now + ToldFor;
+        }
+    }
+
+    void Forget(double now)
+    {
+        foreach (var (id, (_, seen)) in _heard) if (now - seen > HeardFor) _heard.Remove(id);
+        foreach (var (at, until) in _told) if (now > until) _told.Remove(at);
+    }
+
+    public bool AskToVisit(CompanionKind kind, float size, double now, Postcard card = default, bool sleepover = false, ulong to = 0) =>
+        Open && _brain.AskToVisit(kind, size, now, Clock, card, sleepover, to);
     public void PetLeft(double now) => _brain.Left(now, Clock);
     public void GuestLeft(double now, Postcard souvenir = default) => _brain.GuestLeft(now, Clock, souvenir);
     public bool Recall(double now) => Open && _brain.Recall(now, Clock);
@@ -115,16 +163,23 @@ public sealed class LinkUp : IDisposable
         }
     }
 
+    readonly HashSet<IPEndPoint> _sending = [];
+
     void Send(in Letter letter)
     {
         var data = LinkSeal.Close(_key!, letter);
-        foreach (var to in _reach) SendTo(data, to);
-        if (_direct is not null) SendTo(data, _direct);
+        _sending.Clear();
+        foreach (var to in _reach) _sending.Add(new(to, s_send));
+        if (_direct is not null) _sending.Add(new(_direct, s_send));
+        // Friends heard from directly, and those a friend has told us about: over a VPN there is no "everyone here" address.
+        foreach (var (_, (at, _)) in _heard) _sending.Add(at);
+        foreach (var (at, _) in _told) _sending.Add(at);
+        foreach (var to in _sending) SendTo(data, to);
     }
 
-    void SendTo(byte[] data, IPAddress to)
+    void SendTo(byte[] data, IPEndPoint to)
     {
-        try { _socket!.SendTo(data, new IPEndPoint(to, s_send)); }
+        try { _socket!.SendTo(data, to); }
         catch (SocketException) { } // that network is down; another may not be
     }
 
@@ -171,6 +226,8 @@ public sealed class LinkUp : IDisposable
         }
         _socket?.Dispose();
         (_socket, _key, _newKey, _room, Trouble) = (null, null, null, "", "");
+        _heard.Clear();
+        _told.Clear();
         _nextTry = 0;
     }
 

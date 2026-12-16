@@ -159,7 +159,11 @@ static class Settings
                     case "lookOver": app.OpenLookout(app.Friend); break;
                     case "fight": app.StartFight(app.Friend); break;
                     case "recall": app.Recall(); break;
-                    case "focus": app.SetFocus(m.GetProperty("minutes").GetInt32()); break;
+                    case "focus":
+                        int minutes = m.GetProperty("minutes").GetInt32();
+                        app.SetFocus(Math.Abs(minutes), together: minutes < 0); // below zero: ask friends to join in
+                        break;
+                    case "scrapbook": Run($"cozy.scrapbook({app.ScrapbookJson()})"); break;
                     case "openPacks": OpenPacks(); break;
                     case "reloadPacks":
                         app.LoadPacks();
@@ -284,7 +288,7 @@ static class Settings
         w.WriteEndObject();
         w.WriteStartObject("gifts");
         var gift = new uint[PostcardArt.GiftSize * PostcardArt.GiftSize];
-        foreach (var g in (Gift[])[Gift.Coffee, Gift.Clover, Gift.Flower, Gift.Umbrella])
+        foreach (var g in Enum.GetValues<Gift>().Where(g => g != Gift.None))
         {
             Array.Clear(gift);
             PostcardArt.DrawGift(gift, PostcardArt.GiftSize, PostcardArt.GiftSize, 0, 0, g);

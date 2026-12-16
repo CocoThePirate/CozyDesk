@@ -38,11 +38,16 @@ sealed partial class App
                 case "toggle": _config.Enabled = !_config.Enabled; Changed(); break;
                 case "play": TogglePlay(); break;
                 case "send": SendVisit(); break;
+                case "sendbo": SendVisit(to: _link.Brain.All.FirstOrDefault(f => f.Name == "Bo").Id); break; // in a group, to one friend in particular
                 case "lookover": OpenLookout(Friend); break;
                 case "fight": StartFight(Friend); break;
                 case "accept": if (Together.Invitation.Length > 0) JoinFight(); break;
                 case "autothrow": _autoThrow = true; break;
                 case "recall": Recall(); break;
+                case "together": SetFocus(25, together: true); break;
+                case "joinfocus": JoinFocus(); break;
+                case "christmas": _holidayOverride = Holiday.Christmas; break;
+                case "milestone": _companions.ShowNote(null, new("1,000 snowflakes have fallen!", Gift.Snowflake)); break;
                 case "snowman" when _screens.Find(s => s.Home) is { } h: _snowmen.Build((h.Span.Left + h.Span.Right) / 2, h.Ground, h.Span.Left, h.Span.Right, h.Scale); break;
                 case "measure": (_measureFrom, _cpuFrom) = (now, Environment.CpuUsage.TotalTime.TotalSeconds); _framesFrom = _framesTotal; break;
             }
@@ -94,6 +99,9 @@ sealed partial class App
         r.AppendLine(inv, $"Visits: pet away {brain.PetIsAway} at {brain.NameOf(brain.Host)}, sleepover {brain.OnSleepover}, guest here {brain.HasGuest}");
         r.AppendLine(inv, $"Together: watching {Together.Watching != 0}, looked at {brain.Watched(now)}, lookout {(_lookout is { Open: true } ? "open" : "closed")}, fight role {Together.Role} (was {_sawRole}), {_throws} throws, last fight {_lastFight}");
         r.AppendLine(inv, $"Snowmen: {_snowmen.Count}; ball {_ball.State}, portals {_ball.Portals}");
+        var book = _journal.Book;
+        r.AppendLine(inv, $"Focus together: {(brain.FocusingTogether ? "yes" : "no")}, with {string.Join(", ", brain.FocusBuddies)}; holiday {_companions.Holiday}");
+        r.AppendLine(inv, $"Scrapbook: {book.TotalFallen} fallen, {book.Stats.Caught} caught, {book.Keepsakes.Count} postcards, {book.Fights.Sum(f => f.Wins + f.Losses)} fights, {book.Stats.SnowballsThrown} snowballs, walked {book.Stats.Walked.Values.Sum():0} px");
         if (_screens.Find(s => s.Home)?.Overlay is { Visible: true } home)
         {
             // Which window would a click in the middle of the screen go to? Anything but ours.

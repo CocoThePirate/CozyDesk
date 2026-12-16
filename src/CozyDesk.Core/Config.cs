@@ -100,6 +100,10 @@ public sealed record Companion
     public bool Toss { get; set; } = true;
     /// <summary>Minutes without keyboard or mouse before they go to sleep, 1 to 60. 0 turns it off.</summary>
     public int SleepyMinutes { get; set; } = 5;
+    /// <summary>Party hats, Santa hats, pumpkins and hearts on the days they belong to. Off by default.</summary>
+    public bool Holidays { get; set; }
+    /// <summary>A little bubble when a count in the scrapbook reaches a round number.</summary>
+    public bool Milestones { get; set; } = true;
 
     /// <summary>The best empty spot for a newcomer.</summary>
     public double FreeSpot()
@@ -435,6 +439,10 @@ public sealed record EngineStatus
     public bool Newer { get; set; }
     /// <summary>Whose desk our companion is at, or empty.</summary>
     public string Away { get; set; } = "";
+    /// <summary>Goes up whenever the scrapbook changes, so its page knows to read it again.</summary>
+    public int Scrapbook { get; set; }
+    /// <summary>A friend with CozyDesk 3.0 is linked, so focusing together works.</summary>
+    public bool Together { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -442,4 +450,5 @@ public sealed record EngineStatus
 [JsonSerializable(typeof(CozyConfig))]
 [JsonSerializable(typeof(Preset))]
 [JsonSerializable(typeof(EngineStatus))]
+[JsonSerializable(typeof(Scrapbook))]
 public partial class CozyJson : JsonSerializerContext;

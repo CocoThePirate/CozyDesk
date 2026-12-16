@@ -2,7 +2,7 @@ name: Mac app
 
 on:
   push:
-    branches: [main, mac, multiplayer]
+    branches: [main, mac, multiplayer, v3]
     paths-ignore: ["mac-preview/**"] # the finished download and its instructions
   workflow_dispatch:
 

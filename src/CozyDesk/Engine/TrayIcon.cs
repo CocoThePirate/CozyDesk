@@ -120,19 +120,25 @@ sealed unsafe class TrayIcon : IDisposable
         }
     }
 
-    /// <summary>The menu on a companion, with the focus timer first.</summary>
-    /// <param name="newer">The friend has the newer CozyDesk, which can have sleepovers, look-overs and snowball fights.</param>
-    public PetChoice ShowPetMenu(FocusTimer focus, double now, bool several, bool playing, string? friend, bool newer = false)
+    /// <summary>The menu on a companion, with the focus timer first. Returns the choice and, for a choice about one friend, who.</summary>
+    /// <param name="friends">Everyone in the room. With one friend the choices name them; with several each has a list of names.</param>
+    public (PetChoice Choice, ulong Friend) ShowPetMenu(FocusTimer focus, double now, bool several, bool playing, IReadOnlyList<FriendInfo> friends)
     {
         nint menu = CreatePopupMenu();
+        bool together = friends.Any(f => f.Version >= 3);
         if (focus.State != FocusState.Off)
         {
-            AppendMenuW(menu, 1 /* GRAYED */, 0, focus.Describe(now));
+            AppendMenuW(menu, 1 /* GRAYED */, 0, focus.Describe(now).Replace("&", "&&"));
             AppendMenuW(menu, 0, (nint)PetChoice.Stop, focus.State == FocusState.Working ? "Stop focusing" : "End the break");
             AppendMenuW(menu, 0x800, 0, null);
         }
         AppendMenuW(menu, 0, (nint)PetChoice.Focus25, "Focus for 25 minutes");
         AppendMenuW(menu, 0, (nint)PetChoice.Focus50, "Focus for 50 minutes");
+        if (together && focus.State == FocusState.Off)
+        {
+            AppendMenuW(menu, 0, (nint)PetChoice.Together25, "Focus together for 25 minutes");
+            AppendMenuW(menu, 0, (nint)PetChoice.Together50, "Focus together for 50 minutes");
+        }
         AppendMenuW(menu, 0x800, 0, null);
         if (several && focus.State != FocusState.Working)
         {
@@ -141,17 +147,37 @@ sealed unsafe class TrayIcon : IDisposable
             AppendMenuW(menu, 0x800, 0, null);
         }
         AppendMenuW(menu, playing ? 8u : 0, (nint)PetChoice.PlayMode, "Play mode: throw snowballs");
-        if (friend is not null)
+        if (friends.Count == 1)
         {
-            string name = friend.Replace("&", "&&");
-            AppendMenuW(menu, 0, (nint)PetChoice.Visit, $"Visit {name}");
-            if (newer)
+            var f = friends[0];
+            string name = f.Name.Replace("&", "&&");
+            AppendMenuW(menu, 0, Id(PetChoice.Visit, 0), $"Visit {name}");
+            if (f.Version >= 2)
             {
-                AppendMenuW(menu, 0, (nint)PetChoice.Sleepover, $"Sleep over at {name}'s");
-                AppendMenuW(menu, 0, (nint)PetChoice.Fight, $"Snowball fight with {name}");
-                AppendMenuW(menu, 0, (nint)PetChoice.LookOver, $"Look over at {name}'s desk");
+                AppendMenuW(menu, 0, Id(PetChoice.Sleepover, 0), $"Sleep over at {name}'s");
+                AppendMenuW(menu, 0, Id(PetChoice.Fight, 0), $"Snowball fight with {name}");
+                AppendMenuW(menu, 0, Id(PetChoice.LookOver, 0), $"Look over at {name}'s desk");
             }
             AppendMenuW(menu, 0, (nint)PetChoice.Gust, $"Send a gust to {name}");
+        }
+        else if (friends.Count > 1)
+        {
+            // One list of names for each thing to do with somebody.
+            void List(PetChoice choice, string title, bool newer)
+            {
+                nint sub = CreatePopupMenu();
+                for (int i = 0; i < friends.Count; i++)
+                    AppendMenuW(sub, newer && friends[i].Version < 2 ? 1u : 0, Id(choice, i), friends[i].Name.Replace("&", "&&"));
+                AppendMenuW(menu, 0x10 /* MF_POPUP */, sub, title);
+            }
+            List(PetChoice.Visit, "Visit", false);
+            if (friends.Any(f => f.Version >= 2))
+            {
+                List(PetChoice.Sleepover, "Sleep over at", true);
+                List(PetChoice.Fight, "Snowball fight with", true);
+                List(PetChoice.LookOver, "Look over at", true);
+            }
+            AppendMenuW(menu, 0, (nint)PetChoice.Gust, "Send a gust to everyone");
         }
         AppendMenuW(menu, 0x800, 0, null);
         AppendMenuW(menu, 0, (nint)PetChoice.Hide, "Hide this one");
@@ -160,9 +186,15 @@ sealed unsafe class TrayIcon : IDisposable
         GetCursorPos(&p);
         SetForegroundWindow(_hwnd);
         int id = TrackPopupMenuEx(menu, 0x100 | 0x80 | 2 | 0x20 /* BOTTOMALIGN: it sits on the taskbar */, p.X, p.Y, _hwnd, 0);
-        DestroyMenu(menu);
-        return (PetChoice)id;
+        DestroyMenu(menu); // and the lists inside it
+        if (id < FriendIds) return ((PetChoice)id, 0);
+        int index = id / FriendIds - 1;
+        return ((PetChoice)(id % FriendIds), index < friends.Count ? friends[index].Id : 0);
     }
+
+    /// <summary>Choices about one friend carry which one in the hundreds.</summary>
+    const int FriendIds = 100;
+    static nint Id(PetChoice choice, int friend) => (friend + 1) * FriendIds + (int)choice;
 
     /// <summary>The menu on a friend's companion who is visiting.</summary>
     public PetChoice ShowGuestMenu(string friend, bool newer)
@@ -192,6 +224,6 @@ sealed unsafe class TrayIcon : IDisposable
     }
 }
 
-enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open, PlayMode, Visit, Gust, Sleepover, Fight, LookOver, SendHome }
+enum PetChoice { None, Focus25, Focus50, Stop, Nap, Play, Hide, Open, PlayMode, Visit, Gust, Sleepover, Fight, LookOver, SendHome, Together25, Together50 }
 
 enum MenuResult { None, Changed, Sweep, Play, Open, Quit }

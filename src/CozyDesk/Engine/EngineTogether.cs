@@ -65,6 +65,18 @@ sealed unsafe partial class EngineApp
                 Together.Receive(news, _companions.Champion(), Arena(), FightWeather, now, LinkUp.Clock);
                 UpdatePanel();
                 break;
+            case LinkNews.FocusInvite:
+                _companions.Say(Emote.Mug);
+                UpdatePanel();
+                break;
+            case LinkNews.FocusJoined:
+                FocusFriends();
+                _companions.Say(Emote.Wave, everyone: true);
+                _tray.Notify("Focusing together", $"{news.From} is focusing with you.");
+                break;
+            case LinkNews.FocusLeft:
+                FocusFriends();
+                break;
         }
     }
 
@@ -86,6 +98,8 @@ sealed unsafe partial class EngineApp
         _togetherAt = now;
         Together.Update(now, dt, clock);
         if (Together.TakeNotice() is { } notice) _tray.Notify("Snowball fight", notice);
+        _journal.Threw(Together.TakeThrows());
+        if (Together.TakeResult() is { } result) _journal.Fought(result.Friend, result.Won);
         if (Together.ViewDue(now) && _screens.Find(s => s.Home) is { } home) _link.Brain.SendView(Describe(home), now, clock);
         if (Together.Role == FightRole.Guest && (_lookout is not { Open: true })) OpenLookout(Together.Opponent);
         bool fighting = Together.Role == FightRole.Host;
@@ -128,6 +142,8 @@ sealed unsafe partial class EngineApp
             _panel.Show($"Asking {Together.OpponentName}...", [("Never mind", () => { Together.Surrender(Now, LinkUp.Clock); UpdatePanel(); })], true, screen, feet, home.Scale);
         else if (Together.Role is FightRole.Host or FightRole.Guest)
             _panel.Show($"Snowball fight with {Together.OpponentName}", [("White flag", () => Together.Surrender(Now, LinkUp.Clock))], true, screen, feet, home.Scale);
+        else if (brain.Invitation(LinkUp.Clock) is { } focus && _companions.Focus.State == FocusState.Off)
+            _panel.Show($"{focus.Name} is focusing for {focus.Minutes} min", [("Focus too", JoinFocus), ("Not now", () => { brain.DeclineFocus(); UpdatePanel(); })], true, screen, feet, home.Scale);
         else if (brain.PetIsAway && _companions.HasLeft && brain.Host != 0)
         {
             string pet = _companions.TravellerKind is { } k ? (k == CompanionKind.RedPanda ? "Red panda" : k.ToString()) : "Your pet";
@@ -224,6 +240,16 @@ sealed unsafe partial class EngineApp
             o.Pictures.Add(new("glowR", s_glowRight, 8, 64, 1, s.Bounds.Width - wide, ground - tall, wide / 8, 0.9f, true));
         }
 
+        // The day's pumpkins or hearts, and New Year confetti.
+        var holiday = _config.Companion.Holidays && _config.Companion.Visible ? Holidays.On(DateTime.Now) : Holiday.None;
+        if (holiday != Holiday.None || _holidayShown)
+        {
+            _holidayShown = holiday != Holiday.None;
+            var heads = _companions.Heads().Select(h => (h.X, h.Y));
+            o.Pictures.AddRange(_decor.Update(now, dt, holiday, _night, s.Bounds.Width, ground, s.Scale, heads));
+            if (_decor.ConfettiNow) foreach (var (x, y) in _companions.Heads()) s.Field.Celebrate(x, y, 24);
+        }
+
         // The fight, drawn in one piece over the taskbar.
         if (Together is { Role: FightRole.Host, Fight: { } fight })
         {
@@ -241,6 +267,7 @@ sealed unsafe partial class EngineApp
     }
 
     static readonly string[] Keys = ["snowman0", "snowman1", "snowman2"];
+    bool _holidayShown;
     RectI _fightRect;
     float _fightCell = 3;
 
@@ -297,7 +324,8 @@ sealed unsafe partial class EngineApp
         (body[0], body[1], body[2]) = ((byte)gone.Kind, (byte)(gone.Right ? 1 : 0), (byte)(gone.Height * 255));
         BinaryPrimitives.WriteInt16LittleEndian(body.AsSpan(3), (short)Math.Clamp(gone.Vx, short.MinValue, short.MaxValue));
         BinaryPrimitives.WriteInt16LittleEndian(body.AsSpan(5), (short)Math.Clamp(gone.Vy, short.MinValue, short.MaxValue));
-        _link.Brain.SendToss(body, Now, LinkUp.Clock);
+        // Off the right edge to the friend on that side of the ring, and off the left to the one on the other.
+        _link.Brain.SendToss(body, Now, LinkUp.Clock, _link.Brain.Neighbour(gone.Right));
         _companions.StopFetch();
     }
 }

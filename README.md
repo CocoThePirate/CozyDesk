@@ -43,12 +43,16 @@ New on the Mac, and tested on GitHub's Macs more than on real ones, so [tell us]
 - **Play fetch**: hold `Ctrl+Shift` and drag from the taskbar's top edge to throw a snowball, a ball of leaves or some yarn. Cats, foxes and friends give chase.
 - **Cozy window**: link with a friend's CozyDesk, Windows or Mac. Pets go visiting with a postcard and a little gift, stay for a sleepover if you like, and come home with a souvenir. Look over at your friend's desk in a window of its own, call your pet back whenever you want, send each other a gust of weather, or throw a snowball off the edge of your screen and onto theirs.
 - **Snowball fights**: challenge a friend, and your companions face off on one of your taskbars or Docks, ducking behind snow forts and snowmen. Drag to aim and let go to throw; three bonks win, and the loser waves a little white flag. With leaves or blossom about, they throw those instead.
+- **Friends in a group**: up to eight friends can share one room code. Choose who your pet visits, who you look over at and who you challenge, and the edges of your screen lead to different friends.
+- **Focus together**: start a 25 or 50 minute session and everyone linked is asked to join in. All of your pets get out their books at the same time and celebrate together when the break comes.
+- **Scrapbook**: a tab in the settings window keeps the postcards and gifts your pets have collected, your snowball fight record against each friend, and a few fun counts: snowflakes fallen, snowballs thrown, hours of focus and how far each pet has walked. When a count reaches a round number, a pet says so in a little bubble. It all stays on your computer.
 - **Snowmen**: when the snow has settled, a companion now and then rolls a snowball along and builds a snowman. They drift off when the weather changes, and the tractor pushes them along.
 - **They get along**: they nap side by side, play tag, and huddle under the frog's leaf umbrella when it rains.
 - **Focus timer**: right-click a companion for 25 or 50 minutes. They get out a book or a laptop and work beside you, then celebrate with bells and petals when it's time for a break.
 - **Share your setup**: copy your look and companions as a short `cozy://` code and paste someone else's.
 - **Your own art**: add companions, visitors and particles with [a PNG and a small text file](docs/CREATING_COMPANIONS.md).
-- **Little habits**: the cat bats at snowflakes and curls up in the rain, the red panda sleeps through everything, and the owl wakes up at night. Every so often one will yawn, stretch or chase a stray leaf. Drag them anywhere and click to pet them. Each has its own size, up to four times bigger and redrawn with more pixels. Small speech bubbles show how they feel.
+- **Little habits**: the cat bats at snowflakes and curls up in the rain, the red panda sleeps through everything, and the owl wakes up at night. Every so often one will yawn, stretch, chase a stray leaf, or look up and catch a snowflake on its nose when the snow falls gently. Drag them anywhere and click to pet them. Each has its own size, up to four times bigger and redrawn with more pixels. Small speech bubbles show how they feel.
+- **Holiday accents** (optional): a party hat on New Year's Day, hearts on Valentine's Day, pumpkins at Halloween and a Santa hat from the 20th to the 26th of December.
 - **Ambient sound**: rain, fireplace and wind, synthesized live. There are no audio files.
 - **Live controls**: density, opacity, size, fall speed, wind, gustiness and ramp-up time.
 - **Presets**: six built in, plus your own.
@@ -152,16 +156,20 @@ The optional features cost a little more. A full blizzard with nearly everything
 2. One of you presses **Copy** next to the room code and sends it to the other, who pastes it in its place.
 3. If Windows asks whether to allow CozyDesk on your network, allow it on private networks.
 
-On the same Wi-Fi or network you find each other within a few seconds. Over the internet, home routers block direct connections, so both of you need to be on the same VPN, such as [Tailscale](https://tailscale.com/) (free for personal use). Then enter each other's VPN address under **Friend's address**.
+On the same Wi-Fi or network you find each other within a few seconds. Over the internet, home routers block direct connections, so you all need to be on the same VPN, such as [Tailscale](https://tailscale.com/) (free for personal use). Then each of you enters one friend's VPN address under **Friend's address**. In a group, friends pass on the addresses they know, so everyone finds everyone else from there.
+
+A room code works for up to eight people.
 
 Once linked:
 
 - **Send a pet over** from Extras → Cozy window, or from a companion's menu. Write a line on its postcard first and choose a gift, and they pop up in a speech bubble when it arrives. Switch on **Sleepovers** and it stays until you call it back.
 - While your pet is away, two buttons wait in the corner of your screen where it left: **Look over** opens a window showing your friend's weather, taskbar or Dock and pets, and **Call back** brings it home. Your friend can also send it home from its menu.
 - **Snowball fight** in the same place, or in a companion's menu, asks your friend for a fight. It takes place on the screen of whoever has a visitor, and the other player plays in the look-over window. Press, drag towards where you want to throw, and let go.
-- **Throwing through the edge**: hold `Ctrl+Shift` (`Control` and `Shift` on a Mac) and throw something hard at the left or right edge of the screen. It flies onto your friend's screen from the other side, for their pets to chase.
+- **Throwing through the edge**: hold `Ctrl+Shift` (`Control` and `Shift` on a Mac) and throw something hard at the left or right edge of the screen. It flies onto your friend's screen from the other side, for their pets to chase. In a group, the left edge leads to one friend and the right edge to another.
+- **In a group**, a companion's menu lists everyone for visits, sleepovers, look-overs and fights. Pets that come and go by themselves pick a friend at random.
+- **Focus together** from a companion's menu, or from Pets → Focus timer. Your friends see an invitation in the corner of the screen and can join in, and the session ends for everyone at the same moment.
 
-These need both of you on CozyDesk 2.1 or later. With an older version you can still visit and send gusts.
+Looking over, sleepovers, postcards, snowball fights and throwing through the edge need CozyDesk 2.1 or later. Groups and focusing together need 3.0 for everyone in the room. With an older version you can still visit and send gusts.
 
 ## How it works
 
@@ -182,9 +190,11 @@ CozyDesk.app              the Mac version: one process, settings drawn by the Ma
 
 ### Privacy
 
-CozyDesk uses the network for three things only, and for none of them unless you ask. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows or macOS where those windows are. **Cozy window** is off until you switch it on. It talks straight to your friend's computer over your own network (UDP port 47624), with no server in between. Everything is encrypted with your room code, and says only which pet is visiting, how large it is, what weather a gust brings, the name you chose and any postcard you write. While your friend looks over, it also describes your weather, the snow on your taskbar or Dock, and where your pets, visitors and snowmen are, a few times a second. It never sends a picture of your screen or anything about your windows. Your user name on the computer is never used. Anyone who has the room code can join, so share it privately. The app notices that you are away from how long ago the keyboard or mouse was last used, never from what you type.
+CozyDesk uses the network for three things only, and for none of them unless you ask. **Check for updates** asks GitHub for the latest version number when you press the button, and never by itself. **Match my local weather** is off until you turn it on. It sends the town name you search for, and then your coordinates rounded to about a kilometer every 15 minutes, to [Open-Meteo](https://open-meteo.com/). Like any website, Open-Meteo also sees your IP address. **Settle on windows too** is also off by default, and what it looks at never leaves the app's memory. Companions that climb windows only ask Windows or macOS where those windows are. **Cozy window** is off until you switch it on. It talks straight to your friend's computer over your own network (UDP port 47624), with no server in between. Everything is encrypted with your room code, and says only which pet is visiting, how large it is, what weather a gust brings, the name you chose and any postcard you write. While your friend looks over, it also describes your weather, the snow on your taskbar or Dock, and where your pets, visitors and snowmen are, a few times a second. It never sends a picture of your screen or anything about your windows. In a group, each CozyDesk also passes on the network addresses of the friends it hears from, so the others can find them, and a focus invitation says how long the session is. Your user name on the computer is never used. Anyone who has the room code can join, so share it privately. The app notices that you are away from how long ago the keyboard or mouse was last used, never from what you type.
 
 Share codes hold your look and companions and nothing else, and custom packs are pictures and settings that cannot run code.
+
+The scrapbook is kept in `scrapbook.json` next to the settings. It is never sent anywhere, and resetting or sharing your settings leaves it alone.
 
 Settings are saved to `%APPDATA%\CozyDesk\config.json`, or on a Mac to `~/Library/Application Support/CozyDesk/config.json`. A damaged file is set aside as `config.corrupt.json` and replaced with defaults. Set `COZYDESK_HOME` to keep settings somewhere else; copies with different homes can run side by side.
 
