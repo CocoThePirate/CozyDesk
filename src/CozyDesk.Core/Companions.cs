@@ -505,14 +505,23 @@ public sealed class Companions : IDisposable
             if (key != seat.Drawn)
             {
                 seat.Drawn = key;
-                PetPainter.Compose(seat.Art, seat.Scratch, seat.Columns, seat.Rows, seat.Detailed, look);
-                if (act != IdleAct.None && pose != Pose.Walk) seat.Acts.Draw(seat.Art, seat.Scratch, seat.Columns, seat.Rows, seat.Kind, mood.Weather);
-                Holidays.Dress(seat.Art, seat.Columns, seat.Rows, _holiday);
+                Paint(seat.Art, seat.Scratch, seat.Columns, seat.Rows, seat.Detailed, look, act != IdleAct.None && pose != Pose.Walk ? seat.Acts : null, _holiday);
             }
         }
         bool mirrored = seat.Pack is { FacesRight: true } ? !right : right;
         seat.Window.Present(seat.Art, seat.Columns, seat.Rows, seat.Pixel, _monitor.Left + (int)MathF.Round(feetX), _monitor.Top + (int)MathF.Round(feetY), mirrored, (int)pet.Side);
         DrawBubble(seat, feetX, feetY);
+    }
+
+    /// <summary>
+    /// One drawn companion: the pose, the day's hat, then whatever it is up to. The hat goes on before the act, so it bends
+    /// and hops with the head, and a flake, note or leaf drawn above the head for the act is never taken for the top of it.
+    /// </summary>
+    public static void Paint(uint[] art, uint[] scratch, int columns, int rows, bool detailed, PetLook look, IdleActs? acts, Holiday holiday)
+    {
+        PetPainter.Compose(art, scratch, columns, rows, detailed, look);
+        Holidays.Dress(art, columns, rows, holiday);
+        acts?.Draw(art, scratch, columns, rows, look.Kind, look.Weather);
     }
 
     void DrawPack(Seat seat, Pack pack, Pose pose, bool working, bool petted, bool free, int minutes)

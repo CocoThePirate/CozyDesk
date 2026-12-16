@@ -274,6 +274,63 @@ public class CozyThreeTests
             }
     }
 
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 2f)]
+    [InlineData(true, 2.5f)]
+    [InlineData(true, 3f)]
+    [InlineData(true, 4f)]
+    public void The_hat_stays_on_through_every_act_even_with_a_flake_coming_down(bool detailed, float size)
+    {
+        // A falling flake, an owl's note or a chased leaf above the head once pulled the hat up off it.
+        int w = (int)MathF.Round(CompanionArt.Width * size), h = (int)MathF.Round(CompanionArt.Height * size), s = (int)MathF.Ceiling(size);
+        var acts = new (IdleAct Act, float Length)[] { (IdleAct.Catch, 30), (IdleAct.LookAbout, 28), (IdleAct.Stretch, 16), (IdleAct.Hoot, 26), (IdleAct.Chase, 54) };
+        foreach (var kind in Enum.GetValues<CompanionKind>())
+        {
+            var look = new PetLook(kind, Pose.Sit, Weather.Snow, 5, -1000) { NoHeart = true };
+            Assert.True(Resting(Draw(null)) >= 2, $"{kind}: no hat on its head");
+            foreach (var (act, length) in acts)
+                for (float t = 0.02f; t < (act == IdleAct.Chase ? 0.56f : 1); t += 0.04f)
+                {
+                    var a = new IdleActs(1);
+                    a.Begin(act, 0);
+                    a.Update(t * length, kind, Weather.Snow, DateTime.Now, false);
+                    var px = Draw(a);
+                    Assert.True(HatTop(px) < h, $"{kind} {act} at {t:0.00}: the hat came off");
+                    // Somewhere under the hat's lowest pixels there is the head itself, not a gap and not a flake.
+                    Assert.True(Resting(px) >= 2, $"{kind} {act} at {t:0.00}: the hat floats");
+                }
+
+            uint[] Draw(IdleActs? a)
+            {
+                var px = new uint[w * h];
+                Companions.Paint(px, new uint[w * h], w, h, detailed, look, a, Holiday.Christmas);
+                return px;
+            }
+        }
+
+        int HatTop(uint[] px)
+        {
+            for (int i = 0; i < px.Length; i++)
+                if (px[i] == 0xFFD23A3F) return i / w;
+            return h;
+        }
+
+        int Resting(uint[] px)
+        {
+            int resting = 0;
+            for (int x = 0; x < w; x++)
+            {
+                int bottom = -1;
+                for (int y = 0; y < h; y++)
+                    if (px[y * w + x] is 0xFFD23A3F or 0xFFFFF9F0) bottom = y;
+                uint under = bottom >= 0 && bottom + 1 < h ? px[(bottom + 1) * w + x] : 0;
+                if (under >> 24 >= 200 && under != 0xFFFFFFFF) resting++;
+            }
+            return resting;
+        }
+    }
+
     [Fact]
     public void Halloween_puts_pumpkins_on_the_ground_and_valentines_sends_hearts_up()
     {
