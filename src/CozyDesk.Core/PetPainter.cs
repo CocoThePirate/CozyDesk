@@ -20,6 +20,8 @@ public readonly record struct PetLook(CompanionKind Kind, Pose Pose, Weather Wea
     public bool NoHeart { get; init; }
     /// <summary>Minutes to show overhead, or 0 for none.</summary>
     public int Minutes { get; init; }
+    /// <summary>Only the companion itself, without what floats about it: flakes, Zs, steam, hearts and minutes. For finding its head.</summary>
+    public bool Bare { get; init; }
 }
 
 /// <summary>
@@ -213,10 +215,10 @@ public static class PetPainter
             bool blink = asleep || look.EyesShut || look.Clock % 31 < 1;
             if (detailed) DetailedWalk.Gecko(pixels, width, height, 0, blink, look.Clock);
             else Stamp(pixels, Gecko[0], look.Kind, blink);
-            if (!look.NoHeart && look.Clock - look.PettedAt is >= 0 and < 10) Heart(pixels, width, height, look.Clock - look.PettedAt);
+            if (!look.NoHeart && !look.Bare && look.Clock - look.PettedAt is >= 0 and < 10) Heart(pixels, width, height, look.Clock - look.PettedAt);
         }
-        else if (detailed) DetailedArt.Compose(pixels, width, height, look.Kind, weather, look.Clock, look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep, !look.NoHeart);
-        else CompanionArt.Compose(pixels, look.Kind, weather, (int)look.Clock, (int)look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep, !look.NoHeart);
+        else if (detailed) DetailedArt.Compose(pixels, width, height, look.Kind, weather, look.Clock, look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep, !look.NoHeart, look.Bare);
+        else CompanionArt.Compose(pixels, look.Kind, weather, (int)look.Clock, (int)look.PettedAt, look.Night, look.EyesShut || asleep, look.Awake, asleep, !look.NoHeart, look.Bare);
 
         if (moving && look.Kind is (CompanionKind.Capybara or CompanionKind.Owl)) Waddle(pixels, scratch, width, height, look.Pose == Pose.Leap ? 1 : MathF.Sin(look.Stride * 7));
         Extras(pixels, width, height, look, false);
@@ -229,7 +231,7 @@ public static class PetPainter
         if (look.Blanket) TuckIn(pixels, width, height, look.Kind);
         if (look.Postcard) Card(pixels, width, height);
         if (heart) Heart(pixels, width, height, look.Clock - look.PettedAt);
-        if (look.Minutes > 0) Number(pixels, width, height, look.Minutes);
+        if (look.Minutes > 0 && !look.Bare) Number(pixels, width, height, look.Minutes);
     }
 
     static string[][]? Frames(CompanionKind kind) => kind switch
@@ -275,6 +277,7 @@ public static class PetPainter
         if (moving) return;
         float scale = width / (float)Width, since = look.Clock - look.PettedAt;
         if (look.Pose == Pose.Sleep || look.EyesShut) CloseEyes(pixels, width, height);
+        if (look.Bare) return;
         if (look.Pose == Pose.Sleep) Zs(pixels, width, height, scale, look.Clock);
         if (!look.NoHeart && since is >= 0 and < 10) Heart(pixels, width, height, since);
     }
@@ -368,7 +371,8 @@ public static class PetPainter
 
     static readonly ushort[] Digits = [0b111101101101111, 0b010110010010111, 0b111001111100111, 0b111001111001111, 0b101101111001001, 0b111100111001111, 0b111100111101111, 0b111001010010010, 0b111101111101111, 0b111101111001111];
 
-    static void Number(Span<uint> px, int width, int height, int minutes)
+    /// <summary>The minutes left, overhead. On hat days this goes on last, so the hat never covers a digit.</summary>
+    public static void Number(Span<uint> px, int width, int height, int minutes)
     {
         string text = Math.Min(minutes, 999).ToString(System.Globalization.CultureInfo.InvariantCulture);
         int cell = Math.Max(1, (int)MathF.Round(width / (float)Width)), w = (text.Length * 4 + 1) * cell, left = (width - w) / 2;

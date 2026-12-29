@@ -29,13 +29,13 @@ public static class Holidays
     };
 
     /// <summary>
-    /// Puts the day's hat on a finished picture of a companion. The head is found from the picture itself: the highest
-    /// solid pixels towards the front, which works for every kind and pose, packs included.
+    /// Finds the head in a picture of a companion: the highest solid pixels towards the front, which works for every kind
+    /// and pose, packs included. Give it the companion alone, since a flake or a Z beside an ear looks like more ear.
     /// </summary>
-    public static void Dress(Span<uint> px, int width, int height, Holiday holiday)
+    /// <returns>The middle of the head and how high it reaches, or null if there is nothing to put a hat on.</returns>
+    public static (int X, int Top)? Head(ReadOnlySpan<uint> px, int width, int height)
     {
-        if (!HasHat(holiday) || width < 8) return;
-        var shape = holiday == Holiday.Christmas ? Santa : Party;
+        if (width < 8) return null;
         int unit = Math.Max(1, (int)MathF.Round(width / (float)CompanionArt.Width));
         int front = width * 7 / 10, top = height;
         // The top of each column's longest solid run, which is the body: Zs, steam, hearts and shadows are short, so they never count.
@@ -52,15 +52,29 @@ public static class Holidays
             tops[x] = best >= 3 * unit ? bestTop : height;
             top = Math.Min(top, tops[x]);
         }
-        if (top >= height) return;
+        if (top >= height) return null;
         // Ears and the top of the head: the columns that reach nearly as high, which for two ears means between them.
         int left = int.MaxValue, right = -1;
         for (int x = 0; x < front; x++)
             if (tops[x] < Math.Min(height, top + 2 * unit)) (left, right) = (Math.Min(left, x), Math.Max(right, x));
         // A head is narrow: if the top is a long back, as on the capybara, wear it at the front end.
         if (right - left > 6 * unit) right = left + 5 * unit;
-        int w = shape[0].Length, h = shape.Length;
-        int x0 = (left + right + 1) / 2 - w * unit / 2, y0 = top + (unit > 1 ? 3 * unit : 2 * unit) - h * unit; // pulled down over the ears
+        return ((left + right + 1) / 2, top);
+    }
+
+    /// <summary>Puts the day's hat on a companion with nothing floating about it.</summary>
+    public static void Dress(Span<uint> px, int width, int height, Holiday holiday)
+    {
+        if (HasHat(holiday)) Dress(px, width, height, holiday, Head(px, width, height));
+    }
+
+    /// <summary>Puts the day's hat on a finished picture, on a head found earlier.</summary>
+    public static void Dress(Span<uint> px, int width, int height, Holiday holiday, (int X, int Top)? head)
+    {
+        if (!HasHat(holiday) || head is not var (middle, top)) return;
+        var shape = holiday == Holiday.Christmas ? Santa : Party;
+        int unit = Math.Max(1, (int)MathF.Round(width / (float)CompanionArt.Width)), w = shape[0].Length, h = shape.Length;
+        int x0 = middle - w * unit / 2, y0 = top + (unit > 1 ? 3 * unit : 2 * unit) - h * unit; // pulled down over the ears
         for (int sy = 0; sy < h; sy++)
             for (int sx = 0; sx < w; sx++)
             {

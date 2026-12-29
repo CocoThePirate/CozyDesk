@@ -519,8 +519,16 @@ public sealed class Companions : IDisposable
     /// </summary>
     public static void Paint(uint[] art, uint[] scratch, int columns, int rows, bool detailed, PetLook look, IdleActs? acts, Holiday holiday)
     {
+        // The head is found on the companion alone, or the hat would hop onto a passing flake, a Z or the minutes.
+        (int, int)? head = null;
+        if (Holidays.HasHat(holiday))
+        {
+            PetPainter.Compose(art, scratch, columns, rows, detailed, look with { Bare = true });
+            head = Holidays.Head(art, columns, rows);
+        }
         PetPainter.Compose(art, scratch, columns, rows, detailed, look);
-        Holidays.Dress(art, columns, rows, holiday);
+        Holidays.Dress(art, columns, rows, holiday, head);
+        if (head is not null && look.Minutes > 0) PetPainter.Number(art, columns, rows, look.Minutes);
         acts?.Draw(art, scratch, columns, rows, look.Kind, look.Weather);
     }
 
@@ -540,13 +548,15 @@ public sealed class Companions : IDisposable
             _ => petted ? "happy" : working ? "focus" : "idle",
         };
         pack.Frames[pack.Animation(name).At(seat.Trick is null ? seconds : seconds - seat.TrickFrom)].CopyTo(seat.Art, 0);
+        var head = Holidays.HasHat(_holiday) ? Holidays.Head(seat.Art, seat.Columns, seat.Rows) : null;
         bool ownDesk = pack.Animations.ContainsKey("focus");
         PetPainter.Extras(seat.Art, seat.Columns, seat.Rows, new(CompanionKind.Cat, pose, Weather.Snow, _clock, seat.PettedAt)
         {
             Prop = working && !ownDesk && pose == Pose.Sit ? Focus.Laptop ? Prop.Laptop : Prop.Book : Prop.None, Minutes = minutes,
             Blanket = pose == Pose.Sleep && seat.Pet!.Blanket,
         }, petted && !_options.Emotes && !pack.Animations.ContainsKey("happy"));
-        Holidays.Dress(seat.Art, seat.Columns, seat.Rows, _holiday);
+        Holidays.Dress(seat.Art, seat.Columns, seat.Rows, _holiday, head);
+        if (head is not null && minutes > 0) PetPainter.Number(seat.Art, seat.Columns, seat.Rows, minutes);
     }
 
     public void Dispose()

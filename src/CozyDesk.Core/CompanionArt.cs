@@ -251,7 +251,7 @@ public static class CompanionArt
 
     /// <summary>Draws one animation step.</summary>
     /// <param name="pettedAt">Tick of the last click, for the floating heart. Use a large negative number for never.</param>
-    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false, bool eyesShut = false, bool awake = false, bool asleep = false, bool heart = true)
+    public static void Compose(Span<uint> pixels, CompanionKind kind, Weather weather, int tick, int pettedAt, bool night = false, bool eyesShut = false, bool awake = false, bool asleep = false, bool heart = true, bool bare = false)
     {
         pixels[..(Width * Height)].Clear();
         bool petted = tick - pettedAt is >= 0 and < HeartTicks;
@@ -263,25 +263,25 @@ public static class CompanionArt
         {
             case CompanionKind.Cat when rain && !petted && !awake:
                 Stamp(pixels, exhale ? CatCurlOut : CatCurl, kind, true);
-                Snore(pixels, tick, 7);
+                if (!bare) Snore(pixels, tick, 7);
                 break;
             case CompanionKind.Cat:
                 // Every few seconds, bat at whatever is drifting past.
                 int play = tick % 60;
                 bool swat = playful && play is >= 40 and < 54;
                 Stamp(pixels, swat && play % 4 < 2 ? CatPaw : tick / 4 % 5 == 0 ? CatTail : CatSit, kind, blink || petted);
-                if (swat) Drifter(pixels, weather, play - 40);
+                if (swat && !bare) Drifter(pixels, weather, play - 40);
                 break;
             case CompanionKind.Fox:
                 // Asleep, but opens an eye for falling things and for you.
                 bool peeking = awake || (!rain && !asleep && (petted || (playful && tick % 80 < 18)));
                 Stamp(pixels, exhale ? FoxCurlOut : FoxCurl, kind, !peeking || blink);
-                if (!peeking) Snore(pixels, tick, 5);
+                if (!peeking && !bare) Snore(pixels, tick, 5);
                 break;
             case CompanionKind.RedPanda:
                 // The heaviest sleeper of them all: only a pat opens those eyes.
                 Stamp(pixels, exhale ? PandaCurlOut : PandaCurl, kind, !(petted || awake) || (awake && blink));
-                if (!petted && !awake) Snore(pixels, tick, 5);
+                if (!petted && !awake && !bare) Snore(pixels, tick, 5);
                 break;
             case CompanionKind.Frog:
                 Stamp(pixels, FrogSit, kind, blink || petted);
@@ -293,13 +293,14 @@ public static class CompanionArt
             case CompanionKind.Owl:
                 bool up = (night && !asleep) || petted || awake;
                 Stamp(pixels, up && (petted ? tick % 4 < 2 : tick % 90 is >= 60 and < 70 && tick % 4 < 2) ? OwlFlap : OwlSit, kind, !up || blink);
-                if (!up) Snore(pixels, tick, 13);
+                if (!up && !bare) Snore(pixels, tick, 13);
                 break;
             case CompanionKind.Mug:
                 Stamp(pixels, MugBody, kind, blink);
-                Steam(pixels, tick, weather is Weather.Rain or Weather.Snow ? 3 : 2);
+                if (!bare) Steam(pixels, tick, weather is Weather.Rain or Weather.Snow ? 3 : 2);
                 break;
         }
+        if (bare) return;
         if (asleep && kind is (CompanionKind.Frog or CompanionKind.Capybara or CompanionKind.Mug)) Snore(pixels, tick, 13);
         if (petted && heart) Heart(pixels, tick - pettedAt);
     }

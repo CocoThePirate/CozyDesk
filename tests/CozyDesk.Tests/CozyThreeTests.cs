@@ -280,6 +280,72 @@ public class CozyThreeTests
     [InlineData(true, 2.5f)]
     [InlineData(true, 3f)]
     [InlineData(true, 4f)]
+    public void The_hat_stays_on_through_the_whole_of_every_ordinary_animation(bool detailed, float size)
+    {
+        // Sitting is not still: the cat bats at a flake, sleepers snore, the mug steams and minutes hang overhead.
+        // None of that is part of the head, so the hat stays put through all of it.
+        int w = (int)MathF.Round(CompanionArt.Width * size), h = (int)MathF.Round(CompanionArt.Height * size);
+        var wrong = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Weather[] all = [Weather.Snow, Weather.Sakura, Weather.Autumn, Weather.Rain, Weather.Fireflies];
+        var cases = from kind in Enum.GetValues<CompanionKind>()
+                    from pose in new[] { Pose.Sit, Pose.Sleep, Pose.Walk }
+                    from weather in pose == Pose.Sit ? all : [Weather.Snow]
+                    select (kind, pose, weather);
+        Parallel.ForEach(cases, new ParallelOptions { MaxDegreeOfParallelism = 4 }, c =>
+        {
+            // A petted cat sits up out of its curl, which does move its head, so being petted is a stretch of its own.
+            Steady("resting", 0, 180, -1000);
+            Steady("petted", 100, 110, 100);
+
+            void Steady(string what, int from, int to, float pettedAt)
+            {
+                int low = int.MaxValue, high = int.MinValue;
+                for (int clock = from; clock < to; clock++)
+                {
+                    var look = new PetLook(c.kind, c.pose, c.weather, clock, pettedAt) { Stride = clock * 0.23f };
+                    var px = new uint[w * h];
+                    Companions.Paint(px, new uint[w * h], w, h, detailed, look, null, Holiday.Christmas);
+                    int first = Array.IndexOf(px, 0xFFD23A3Fu), top = first < 0 ? -99 : first / w;
+                    (low, high) = (Math.Min(low, top), Math.Max(high, top));
+                }
+                // Breathing or a step moves a head by a pixel or two of the small drawing; only the frog's hop goes higher.
+                int most = c is (CompanionKind.Frog, Pose.Walk, _) ? 4 : 2;
+                if (low < 0 || high - low > most * size) wrong.Add($"{c.kind} {c.pose} {c.weather} {what}: {low}..{high}");
+            }
+        });
+        Assert.True(wrong.IsEmpty, $"{wrong.Count} hop: " + string.Join("; ", wrong.Order().Take(40)));
+    }
+
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 2f)]
+    [InlineData(true, 3f)]
+    public void A_hat_neither_moves_for_the_minutes_nor_covers_them(bool detailed, float size)
+    {
+        int w = (int)MathF.Round(CompanionArt.Width * size), h = (int)MathF.Round(CompanionArt.Height * size);
+        foreach (var kind in Enum.GetValues<CompanionKind>())
+        {
+            uint[] with = Draw(25, Holiday.Christmas), without = Draw(0, Holiday.Christmas), bareheaded = Draw(25, Holiday.None), number = new uint[w * h];
+            PetPainter.Number(number, w, h, 25);
+            for (int i = 0; i < number.Length; i++)
+                if (number[i] != 0) Assert.Equal(bareheaded[i], with[i]);
+                else Assert.Equal(without[i], with[i]);
+
+            uint[] Draw(int minutes, Holiday day)
+            {
+                var px = new uint[w * h];
+                Companions.Paint(px, new uint[w * h], w, h, detailed, new PetLook(kind, Pose.Sit, Weather.Snow, 45, -1000) { Minutes = minutes }, null, day);
+                return px;
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 1f)]
+    [InlineData(true, 2f)]
+    [InlineData(true, 2.5f)]
+    [InlineData(true, 3f)]
+    [InlineData(true, 4f)]
     public void The_hat_stays_on_through_every_act_even_with_a_flake_coming_down(bool detailed, float size)
     {
         // A falling flake, an owl's note or a chased leaf above the head once pulled the hat up off it.

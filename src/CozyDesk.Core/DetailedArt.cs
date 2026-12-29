@@ -26,7 +26,7 @@ public static class DetailedArt
     static readonly Tones Yuzu = new(0xFFD98A1E, 0xFFF2A935, 0xFFFFC457, 0xFFFFE08C);
 
     /// <param name="time">Animation clock in <see cref="CompanionArt.TicksPerSecond"/> units; may be fractional.</param>
-    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false, bool eyesShut = false, bool up = false, bool asleep = false, bool heart = true)
+    public static void Compose(Span<uint> pixels, int width, int height, CompanionKind kind, Weather weather, float time, float pettedAt, bool night = false, bool eyesShut = false, bool up = false, bool asleep = false, bool heart = true, bool bare = false)
     {
         Span<byte> parts = stackalloc byte[width * height];
         parts.Clear();
@@ -42,20 +42,20 @@ public static class DetailedArt
         switch (kind)
         {
             case CompanionKind.Cat when rain && !petted && !up:
-                CatAsleep(p, breath, time);
+                CatAsleep(p, breath, time, bare);
                 break;
             case CompanionKind.Cat:
                 float play = time % 60 - 40;
                 bool swat = playful && play is >= 0 and < 14;
                 CatSitting(p, breath, time, swat ? play : -1, blink || petted);
-                if (swat) Drifter(p, weather, play);
+                if (swat && !bare) Drifter(p, weather, play);
                 break;
             case CompanionKind.Fox:
                 bool awake = up || !rain && !asleep && (petted || (playful && time % 80 < 18));
-                Fox(p, breath, time, awake, blink);
+                Fox(p, breath, time, awake, blink, bare);
                 break;
             case CompanionKind.RedPanda:
-                RedPanda(p, breath, time, petted || up);
+                RedPanda(p, breath, time, petted || up, bare);
                 break;
             case CompanionKind.Frog:
                 Frog(p, breath, time, rain, blink || petted);
@@ -64,12 +64,13 @@ public static class DetailedArt
                 Capybara(p, breath, time, blink || petted || rain || time % 70 > 48);
                 break;
             case CompanionKind.Owl:
-                Owl(p, breath, time, (night && !asleep) || petted || up, petted, blink);
+                Owl(p, breath, time, (night && !asleep) || petted || up, petted, blink, bare);
                 break;
             default:
-                Mug(p, time, blink || petted, weather is Weather.Rain or Weather.Snow);
+                Mug(p, time, blink || petted, weather is Weather.Rain or Weather.Snow, bare);
                 break;
         }
+        if (bare) return;
         if (asleep && kind is (CompanionKind.Frog or CompanionKind.Capybara or CompanionKind.Mug)) Snore(p, 14, time);
         if (petted && heart) Heart(p, 13.5f + MathF.Sin(since * 0.9f) * 0.5f, 5.5f - since * 0.35f);
     }
@@ -127,7 +128,7 @@ public static class DetailedArt
                 p.Line(255, 0xFFF3E8DC, 7 + s * 3, 12.3f + i * 0.7f + y, 7 + s * 5.9f, 11.9f + i * 1.2f + y, 0);
     }
 
-    static void CatAsleep(PixelPainter p, float breath, float time)
+    static void CatAsleep(PixelPainter p, float breath, float time, bool bare)
     {
         const byte body = 1, tail = 2, ear = 3, head = 4;
         float b = breath * 0.22f;
@@ -150,10 +151,10 @@ public static class DetailedArt
         Muzzle(p, head, 5.2f, 19.1f);
         p.SeparateParts();
         p.Outline(Ink);
-        Snore(p, 8.5f, time);
+        if (!bare) Snore(p, 8.5f, time);
     }
 
-    static void Fox(PixelPainter p, float breath, float time, bool awake, bool blink)
+    static void Fox(PixelPainter p, float breath, float time, bool awake, bool blink, bool bare)
     {
         const byte body = 1, tail = 2, ear = 3, head = 4;
         float b = breath * 0.22f, up = awake ? -1.1f : 0, twitch = awake && time % 9 < 2 ? 0.4f : 0;
@@ -181,10 +182,10 @@ public static class DetailedArt
         p.Ellipse(0, 0xFF8D7B80, 4.4f, 19.45f + up, 0.18f, 0.14f, 0, head);
         p.SeparateParts();
         p.Outline(Ink);
-        if (!awake) Snore(p, 8, time);
+        if (!awake && !bare) Snore(p, 8, time);
     }
 
-    static void RedPanda(PixelPainter p, float breath, float time, bool awake)
+    static void RedPanda(PixelPainter p, float breath, float time, bool awake, bool bare)
     {
         const byte body = 1, tail = 2, paw = 3, ear = 4, head = 5;
         float b = breath * 0.24f, up = awake ? -1 : 0;
@@ -214,10 +215,10 @@ public static class DetailedArt
         p.Curve(0, Ink, 4.4f, 19.8f + up, 5.2f, 20.4f + up, 6, 19.8f + up, 0.09f, 0.09f, head);
         p.SeparateParts();
         p.Outline(Ink);
-        if (!awake) Snore(p, 9, time);
+        if (!awake && !bare) Snore(p, 9, time);
     }
 
-    static void Owl(PixelPainter p, float breath, float time, bool awake, bool excited, bool blink)
+    static void Owl(PixelPainter p, float breath, float time, bool awake, bool excited, bool blink, bool bare)
     {
         const byte feet = 1, body = 2, wing = 3, tuft = 4, head = 5;
         const float cx = 9;
@@ -256,7 +257,7 @@ public static class DetailedArt
         p.Triangle(0, new Tones(0xFFC07A28, 0xFFE0962F, 0xFFFFC25E, 0xFFFFC25E), hx + look * 0.8f - 0.7f, 11.2f + y, hx + look * 0.8f + 0.7f, 11.2f + y, hx + look * 0.8f, 12.9f + y, head);
         p.SeparateParts();
         p.Outline(Ink);
-        if (!awake) Snore(p, 14.6f, time);
+        if (!awake && !bare) Snore(p, 14.6f, time);
     }
 
     static void Frog(PixelPainter p, float breath, float time, bool rain, bool eyesShut)
@@ -330,7 +331,7 @@ public static class DetailedArt
         p.Outline(Ink);
     }
 
-    static void Mug(PixelPainter p, float time, bool eyesShut, bool cold)
+    static void Mug(PixelPainter p, float time, bool eyesShut, bool cold, bool bare)
     {
         const byte saucer = 1, handle = 2, cup = 3, rim = 4;
         const uint milk = 0xFFEBD3B4;
@@ -349,6 +350,7 @@ public static class DetailedArt
         p.SeparateParts();
         p.Outline(0xFF4A2C2A);
 
+        if (bare) return;
         int plumes = cold ? 3 : 2;
         for (int i = 0; i < plumes; i++)
             for (int k = 0; k < 9; k++)
